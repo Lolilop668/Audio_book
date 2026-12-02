@@ -23,4 +23,18 @@ describe("cleanPages", () => {
     expect(r.text).toBe("Fin de phrase.\nSuite encore");
     expect(r.pageStarts).toEqual([0, 15, 21]);
   });
+  it("keeps a first line repeated on only 2 of 6 pages", () => {
+    const ps = ["Titre\nA un.", "Titre\nB deux.", "C trois.", "D quatre.", "E cinq.", "F six."];
+    expect(cleanPages(ps).text).toContain("Titre");
+  });
+  it("keeps paragraph break after NBSP/NNBSP before closing mark", () => {
+    expect(cleanPages(["Il dit : « Viens ?\u00A0»\nPuis il part."]).text).toBe("Il dit : « Viens ?\u00A0»\nPuis il part.");
+    expect(cleanPages(["Il dit : « Viens ?\u202F»\nPuis il part."]).text).toContain("\n");
+    expect(cleanPages(["Il dit : « Viens ? »", "Puis il part."]).text).toBe("Il dit : « Viens ? »\nPuis il part.");
+  });
+  it("does not add a separator for empty pages", () => {
+    const r = cleanPages(["Fin.", "", "Suite"]);
+    expect(r.text).toBe("Fin.\nSuite");
+    expect(r.pageStarts).toEqual([0, 4, 5]);
+  });
 });

@@ -1,6 +1,6 @@
 import type { BookText } from "@/lib/types";
 
-const SENTENCE_END = /[.!?…][»")]*$/;
+const SENTENCE_END = /[.!?…](?:[\s\u00A0\u202F]*[»")])*$/;
 const norm = (l: string) => l.replace(/\d/g, "#").trim();
 
 function firstIdx(lines: string[]): number {
@@ -25,7 +25,7 @@ export function cleanPages(pages: string[]): BookText {
   }
   const enough = pages.length >= 3;
   const isRepeated = (m: Map<string, number>, k: string) =>
-    enough && k !== "" && (m.get(k) ?? 0) >= 2 && (m.get(k) ?? 0) / pages.length >= 0.3;
+    enough && k !== "" && (m.get(k) ?? 0) >= 3 && (m.get(k) ?? 0) / pages.length >= 0.3;
 
   const cleaned = lines.map((ls) => {
     ls = ls.slice();
@@ -47,7 +47,7 @@ export function cleanPages(pages: string[]): BookText {
   let text = "";
   const pageStarts: number[] = [];
   cleaned.forEach((p, i) => {
-    if (i > 0 && text) text += SENTENCE_END.test(text) ? "\n" : " ";
+    if (i > 0 && text && p) text += SENTENCE_END.test(text) ? "\n" : " ";
     pageStarts.push(text.length);
     text += p;
   });

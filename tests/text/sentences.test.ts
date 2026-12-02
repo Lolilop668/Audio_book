@@ -16,10 +16,11 @@ describe("splitSentences", () => {
     for (let i = 1; i < r.length; i++) expect(r[i].s).toBe(r[i - 1].c);
   });
   it("handles NBSP before closing guillemet and initials", () => {
-    const t = "Il dit : « Viens ? » Puis J. Dupont partit. Voir p. suivante et cf. ci-dessous.";
+    const t = "Il dit : « Viens ?\u00A0» Puis « Non !\u202F» Puis J. Dupont partit. Voir p. suivante et cf. ci-dessous.";
     const r = splitSentences(t).map((x) => t.slice(x.s, x.c).trim());
     expect(r).toEqual([
-      "Il dit : « Viens ? »",
+      "Il dit : « Viens ?\u00A0»",
+      "Puis « Non !\u202F»",
       "Puis J. Dupont partit.",
       "Voir p. suivante et cf. ci-dessous.",
     ]);
