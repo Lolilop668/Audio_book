@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Livre audio
 
-## Getting Started
+Lis tes livres en français, avec une voix qui lit à voix haute. Ça tourne sur ton Mac, et tu l'ouvres sur ton iPhone (même wifi).
 
-First, run the development server:
+## 1. Installer (une seule fois)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+1. Ouvre le Terminal, va dans le dossier du projet.
+2. Tape `npm install` puis Entrée.
+
+## 2. Mettre ta clé ElevenLabs (une seule fois)
+
+1. Copie le fichier `.env.local.example` et renomme la copie `.env.local`.
+2. Ouvre `.env.local` et colle ta clé après `ELEVENLABS_API_KEY=`.
+3. Ne partage jamais ce fichier.
+
+## 3. Lancer
+
+1. Dans le Terminal, tape `npm run go` puis Entrée.
+2. Attends le message `📚 Livre audio est lancé`.
+3. Garde cette fenêtre ouverte tant que tu lis.
+
+## 4. Ouvrir sur ton iPhone
+
+1. Connecte ton iPhone au même wifi que le Mac.
+2. Ouvre Safari et tape l'adresse affichée à côté de « Sur ton téléphone ».
+3. Pour l'avoir comme une appli : touche le bouton Partager, puis « Ajouter à l'écran d'accueil ».
+
+## 5. Garder le Mac éveillé
+
+Pour que le Mac ne se mette pas en veille pendant l'écoute, ouvre un autre Terminal et tape :
+
+```
+caffeinate -dis
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Pour arrêter, appuie sur Ctrl + C.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 6. Pare-feu (première fois seulement)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+La première fois, macOS peut demander si « node » peut accepter les connexions. Clique sur **Autoriser**, sinon ton iPhone ne pourra pas se connecter.
 
-## Learn More
+## Voix et crédits
 
-To learn more about Next.js, take a look at the following resources:
+- La voix se choisit dans les réglages (⚙️) de l'appli.
+- La génération audio utilise tes crédits ElevenLabs, chapitre par chapitre.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Où sont mes données ?
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Tes livres et les fichiers audio sont dans le dossier `data/`. Ne le supprime pas si tu veux garder ta bibliothèque.
