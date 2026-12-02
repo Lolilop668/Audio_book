@@ -28,7 +28,7 @@ function apiKey(): string {
 async function request(url: string, init: RequestInit, f: Fetch): Promise<Response> {
   let res: Response;
   try {
-    res = await f(url, init);
+    res = await f(url, { ...init, signal: AbortSignal.timeout(90_000) });
   } catch {
     throw new TtsError("Erreur ElevenLabs (réseau)", 0);
   }
@@ -45,6 +45,14 @@ async function request(url: string, init: RequestInit, f: Fetch): Promise<Respon
   throw new TtsError(`Erreur ElevenLabs (${res.status})`, res.status);
 }
 
+async function readJson(res: Response): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  try {
+    return await res.json();
+  } catch {
+    throw new TtsError("Erreur ElevenLabs (réponse invalide)", res.status);
+  }
+}
+
 export async function synthesizeChunk(
   args: { text: string; voiceId: string; previousText?: string; nextText?: string },
   f: Fetch = fetch,
@@ -59,7 +67,10 @@ export async function synthesizeChunk(
     { method: "POST", headers: { "xi-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body) },
     f,
   );
-  const json = await res.json();
+  const json = await readJson(res);
+  if (typeof json?.audio_base64 !== "string" || !json.alignment || !Array.isArray(json.alignment.characters)) {
+    throw new TtsError("Erreur ElevenLabs (réponse invalide)", res.status);
+  }
   return { audio: new Uint8Array(Buffer.from(json.audio_base64, "base64")), alignment: json.alignment };
 }
 
@@ -67,7 +78,7 @@ export async function getSubscription(
   f: Fetch = fetch,
 ): Promise<{ used: number; limit: number; remaining: number; resetsAt: string }> {
   const res = await request(`${BASE}/user/subscription`, { headers: { "xi-api-key": apiKey() } }, f);
-  const j = await res.json();
+  const j = await readJson(res);
   return {
     used: j.character_count,
     limit: j.character_limit,
@@ -78,7 +89,7 @@ export async function getSubscription(
 
 export async function listVoices(f: Fetch = fetch): Promise<Array<{ id: string; name: string }>> {
   const res = await request(`${BASE}/voices`, { headers: { "xi-api-key": apiKey() } }, f);
-  const j = await res.json();
+  const j = await readJson(res);
   return (j.voices as Array<{ voice_id: string; name: string }>)
     .map((v) => ({ id: v.voice_id, name: v.name }))
     .sort((a, b) => a.name.localeCompare(b.name));

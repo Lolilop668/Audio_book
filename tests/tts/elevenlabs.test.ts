@@ -54,4 +54,32 @@ describe("elevenlabs", () => {
     const f = (async () => json({ voices: [{ voice_id: "2", name: "Zoe" }, { voice_id: "1", name: "Adam", x: 1 }] })) as unknown as typeof fetch;
     expect(await listVoices(f)).toEqual([{ id: "1", name: "Adam" }, { id: "2", name: "Zoe" }]);
   });
+
+  it("passes an abort signal to every request and maps a timeout to réseau", async () => {
+    const signals: unknown[] = [];
+    const f = (async (_u: string, i: RequestInit) => {
+      signals.push(i.signal);
+      return json({ audio_base64: "AQ==", alignment: al, character_count: 1, character_limit: 2, next_character_count_reset_unix: 0, voices: [] });
+    }) as unknown as typeof fetch;
+    await synthesizeChunk({ text: "x", voiceId: "v" }, f);
+    await getSubscription(f);
+    await listVoices(f);
+    expect(signals).toHaveLength(3);
+    signals.forEach((s) => expect(s).toBeInstanceOf(AbortSignal));
+    const timeout = (async () => { throw new DOMException("t", "TimeoutError"); }) as unknown as typeof fetch;
+    const e = await synthesizeChunk({ text: "x", voiceId: "v" }, timeout).catch((x) => x);
+    expect(e).toBeInstanceOf(TtsError);
+    expect(e.message).toBe("Erreur ElevenLabs (réseau)");
+    expect(e.status).toBe(0);
+  });
+
+  it("invalid success body throws TtsError réponse invalide", async () => {
+    const call = (res: Response) => synthesizeChunk({ text: "x", voiceId: "v" }, (async () => res) as unknown as typeof fetch);
+    for (const res of [json({ alignment: al }), json({ audio_base64: "AQ==" }), new Response("not json", { status: 200 })]) {
+      const e = await call(res).catch((x) => x);
+      expect(e).toBeInstanceOf(TtsError);
+      expect(e.message).toBe("Erreur ElevenLabs (réponse invalide)");
+      expect(e.status).toBe(200);
+    }
+  });
 });

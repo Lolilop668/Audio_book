@@ -87,3 +87,13 @@ export function deleteChapterAudio(chapterId: number): void {
   }
   db.prepare(`UPDATE segments SET ${RESET} WHERE chapter_id = ?`).run(chapterId);
 }
+
+export function setSegmentStatus(id: number, status: SegmentStatus, error: string | null = null): void {
+  getDb().prepare("UPDATE segments SET status = ?, error = ? WHERE id = ?").run(status, error, id);
+}
+
+export function markSegmentReady(id: number, voiceId: string, duration: number): void {
+  getDb()
+    .prepare("UPDATE segments SET status = 'ready', voice_id = ?, duration = ?, error = NULL WHERE id = ?")
+    .run(voiceId, duration, id);
+}
