@@ -13,13 +13,13 @@ export default function SettingsDialog({ settings, failed, onRetry, onChange }: 
   const [voiceError, setVoiceError] = useState("");
   const [theme, setTheme] = useState("auto");
   const [saveError, setSaveError] = useState("");
-  const [threshold, setThreshold] = useState("");
+  // null = untouched: the input shows the saved value.
+  const [draft, setDraft] = useState<string | null>(null);
+  const threshold = draft ?? String(settings?.chainThreshold ?? "");
+  const setThreshold = (v: string | null) => setDraft(v);
 
   useEffect(() => {
-    if (settings) setThreshold(String(settings.chainThreshold));
-  }, [settings]);
-
-  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable after mount
     setTheme(localStorage.getItem("theme") ?? "auto");
   }, []);
 
@@ -38,7 +38,7 @@ export default function SettingsDialog({ settings, failed, onRetry, onChange }: 
       await send("/api/settings", "PATCH", p);
     } catch {
       onChange(settings);
-      if (p.chainThreshold !== undefined) setThreshold(String(settings.chainThreshold));
+      if (p.chainThreshold !== undefined) setThreshold(null);
       setSaveError("Impossible d'enregistrer, réessaie.");
     }
   }
@@ -46,9 +46,10 @@ export default function SettingsDialog({ settings, failed, onRetry, onChange }: 
   function commitThreshold() {
     const n = Number(threshold);
     if (threshold.trim() === "" || !Number.isFinite(n) || n < 0) {
-      setThreshold(String(settings?.chainThreshold ?? 0));
+      setThreshold(null);
       return;
     }
+    setThreshold(null);
     if (n !== settings?.chainThreshold) patch({ chainThreshold: n });
   }
 

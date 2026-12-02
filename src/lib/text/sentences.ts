@@ -64,21 +64,33 @@ function hardSplit(text: string, a: number, b: number, max: number, out: Range[]
   if (b > a) out.push({ s: a, c: b });
 }
 
-export function splitAtSentences(text: string, max: number, base = 0): Range[] {
+function pack(units: Range[], limit: number): Range[] {
   const out: Range[] = [];
-  let start = 0;
-  let end = 0; // end of accumulated sentences
-  const flush = () => {
-    if (end > start) out.push({ s: start, c: end });
-    start = end;
-  };
-  for (const sen of splitSentences(text)) {
-    if (sen.c - start <= max) { end = sen.c; continue; }
-    flush();
-    if (sen.c - sen.s <= max) { end = sen.c; continue; }
-    hardSplit(text, sen.s, sen.c, max, out);
-    start = end = sen.c;
+  let cur: Range | null = null;
+  for (const u of units) {
+    if (cur && u.c - cur.s <= limit) cur.c = u.c;
+    else { if (cur) out.push(cur); cur = { s: u.s, c: u.c }; }
   }
-  flush();
-  return out.map((r) => ({ s: r.s + base, c: r.c + base }));
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * Chunks of at most `max` chars, cut at sentence ends (long sentences are cut after ", " or a space).
+ * Uses the fewest chunks possible, then evens them out so no tiny tail is left.
+ */
+export function splitAtSentences(text: string, max: number, base = 0): Range[] {
+  const units: Range[] = [];
+  for (const sen of splitSentences(text)) {
+    if (sen.c - sen.s <= max) units.push(sen);
+    else hardSplit(text, sen.s, sen.c, max, units);
+  }
+  const k = pack(units, max).length;
+  let lo = Math.ceil((units.length ? units[units.length - 1].c - units[0].s : 0) / Math.max(k, 1));
+  let hi = max;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pack(units, mid).length <= k) hi = mid; else lo = mid + 1;
+  }
+  return pack(units, hi).map((r) => ({ s: r.s + base, c: r.c + base }));
 }

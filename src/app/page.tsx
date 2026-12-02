@@ -39,6 +39,7 @@ export default function Library() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; load() sets state only after the request resolves
     load();
     getJson<Credits>("/api/credits")
       .then((c) => { setCredits(c); setCreditsStatus("ok"); })

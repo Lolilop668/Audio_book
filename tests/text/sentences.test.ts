@@ -53,4 +53,19 @@ describe("splitAtSentences", () => {
     });
     expect(r[r.length - 1].c).toBe(10 + t.length);
   });
+  it("balances chunks: 4975 chars of ~100-char sentences with max 2500 gives 2 chunks", () => {
+    const t = ("a".repeat(97) + ". ").repeat(50).slice(0, 4975);
+    const r = splitAtSentences(t, 2500);
+    expect(r.length).toBe(2);
+    expect(r[r.length - 1].c).toBe(t.length);
+  });
+  it("does not leave a tiny tail", () => {
+    const t = ("a".repeat(488) + ". ").repeat(10) + "b".repeat(73) + ".";
+    const r = splitAtSentences(t, 2500);
+    expect(r.length).toBe(3);
+    r.forEach((x) => { expect(x.c - x.s).toBeLessThanOrEqual(2500); expect(x.c - x.s).toBeGreaterThan(1000); });
+    expect(r[0].s).toBe(0);
+    expect(r[2].c).toBe(t.length);
+    r.slice(1).forEach((x, i) => expect(x.s).toBe(r[i].c));
+  });
 });

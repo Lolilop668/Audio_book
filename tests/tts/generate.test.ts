@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFixtures } from "../fixtures/make-fixtures";
 import { importBook } from "@/lib/import";
-import { getChapters, getSegment, getSegments, setChapterIncluded } from "@/lib/store/books";
+import { deleteBook, deleteChapterAudio, getSegment, getSegments, setChapterIncluded } from "@/lib/store/books";
 import { getDb, resetDbForTests, setSetting } from "@/lib/store/db";
 import { bookDir } from "@/lib/config";
 import { GenerationRefused, generateSegment, resolveVoice } from "@/lib/tts/generate";
@@ -72,6 +72,7 @@ async function setup(opts: { voice?: boolean } = {}) {
   writeFileSync(join(bookDir(id), "text.txt"), sentence.repeat(Math.ceil(6000 / sentence.length)));
   const seg = getSegments(id)[0];
   getDb().prepare("UPDATE segments SET start = 0, end = 4800 WHERE id = ?").run(seg.id);
+  setChapterIncluded(seg.chapterId, true); // the first fixture chapter (Préface) is unchecked by default
   if (opts.voice !== false) setSetting("defaultVoiceId", "voiceA");
   return { id, segId: seg.id, chapterId: seg.chapterId };
 }
@@ -187,9 +188,37 @@ describe("generateSegment", () => {
     await expect(generateSegment(segId, { auto: true }, m.f)).rejects.toThrow("auto-chain désactivé");
     expect(m.tts.length).toBe(0);
     expect(m.subs).toBe(0);
-    // manual generation is not subject to the guard
+    // manual generation skips the credit guards but never an excluded chapter
+    setSetting("autoChain", "true");
     setChapterIncluded(chapterId, false);
+    await expect(generateSegment(segId, { auto: false }, m.f)).rejects.toThrow("chapitre exclu");
+    expect(m.tts.length).toBe(0);
+    setChapterIncluded(chapterId, true);
+    setSetting("autoChain", "false");
     expect((await generateSegment(segId, { auto: false }, m.f)).status).toBe("ready");
-    expect(getChapters(getSegment(segId)!.bookId).find((c) => c.id === chapterId)!.included).toBe(false);
+  });
+
+  it("deleting the book mid-generation writes nothing and does not mark ready", async () => {
+    const { id, segId } = await setup();
+    const m = mockFetch();
+    const slow = (async (url: string, init: RequestInit) => {
+      if (m.tts.length === 1 && !url.includes("subscription")) deleteBook(id);
+      return m.f(url, init);
+    }) as unknown as typeof fetch;
+    await expect(generateSegment(segId, { auto: false }, slow)).rejects.toThrow(GenerationRefused);
+    expect(getSegment(segId)).toBeUndefined();
+    expect(existsSync(join(bookDir(id), "audio"))).toBe(false);
+  });
+
+  it("deleting the chapter audio mid-generation discards the result", async () => {
+    const { id, segId, chapterId } = await setup();
+    const m = mockFetch();
+    const slow = (async (url: string, init: RequestInit) => {
+      if (m.tts.length === 1) deleteChapterAudio(chapterId);
+      return m.f(url, init);
+    }) as unknown as typeof fetch;
+    await expect(generateSegment(segId, { auto: false }, slow)).rejects.toThrow(GenerationRefused);
+    expect(getSegment(segId)!.status).toBe("none");
+    expect(audioFiles(id)).toEqual([]);
   });
 });

@@ -29,12 +29,12 @@ export function cleanPages(pages: string[]): BookText {
 
   const cleaned = lines.map((ls) => {
     ls = ls.slice();
-    let f = firstIdx(ls);
+    const f = firstIdx(ls);
     if (f >= 0 && isRepeated(heads, norm(ls[f]))) ls.splice(f, 1);
     const l = lastIdx(ls);
     if (l >= 0 && isRepeated(foots, norm(ls[l]))) ls.splice(l, 1);
     ls = ls.filter((x) => !/^\s*\d{1,4}\s*$/.test(x));
-    let txt = ls.join("\n").replace(/(\p{L})-\n(\p{Ll})/gu, "$1$2");
+    const txt = ls.join("\n").replace(/(\p{L})-\n(\p{Ll})/gu, "$1$2");
     const rows = txt.split("\n").map((x) => x.trim()).filter(Boolean);
     let out = "";
     rows.forEach((row, i) => {

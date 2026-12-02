@@ -37,7 +37,7 @@ describe("importBook", () => {
     expect(getBook(id)?.title).toBe("outline");
     const chs = getChapters(id);
     expect(chs.map((c) => c.title)).toEqual(["Préface", "Chapitre 1", "Chapitre 2", "Notes"]);
-    expect(chs.map((c) => c.included)).toEqual([true, true, true, false]);
+    expect(chs.map((c) => c.included)).toEqual([false, true, true, false]);
     const text = readFileSync(join(bookDir(id), "text.txt"), "utf8");
     expect(text).not.toContain("MON LIVRE");
     expect(existsSync(join(bookDir(id), "source.pdf"))).toBe(true);

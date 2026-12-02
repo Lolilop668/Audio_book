@@ -28,7 +28,7 @@ export async function extractPdf(data: Uint8Array): Promise<{ pages: string[]; o
       pages.push(text);
     }
 
-    let outline: OutlineEntry[] = [];
+    const outline: OutlineEntry[] = [];
     const raw = (await pdf.getOutline()) as RawOutline[] | null;
     if (raw && raw.length > 0) {
       const top = raw.length === 1 && raw[0].items?.length ? raw[0].items : raw;
@@ -54,6 +54,7 @@ const BACK_MATTER = [
   "notes", "note", "bibliographie", "bibliography", "index", "table des matieres", "sommaire",
   "contents", "remerciements", "acknowledg", "copyright", "mentions legales", "du meme auteur",
   "a propos de l'auteur", "about the author", "references",
+  "preface", "avant-propos", "avant propos", "postface", "glossaire", "annexe", "annexes", "foreword",
 ];
 
 const fold = (s: string) =>
@@ -76,7 +77,7 @@ export function splitChapters(bt: BookText, outline: OutlineEntry[]): ChapterSpa
     if (entries.length === 0 || o.pageIndex > entries[entries.length - 1].pageIndex) entries.push(o);
   }
 
-  let chapters: ChapterSpan[] = [];
+  const chapters: ChapterSpan[] = [];
   if (entries.length >= 2) {
     const first = pageStarts[entries[0].pageIndex];
     if (text.slice(0, first).trim().length >= 200) chapters.push({ title: "Début", start: 0, end: first });

@@ -70,13 +70,13 @@ describe("library API", () => {
   it("PATCH chapter included false changes detail", async () => {
     const id = await addBook();
     const d1 = await (await book.GET(new Request("http://x"), p(id))).json();
-    const ch = d1.chapters[0];
+    const ch = d1.chapters[1];
     expect(ch.included).toBe(true);
     expect(typeof ch.estCost).toBe("number");
     const r = await chapter.PATCH(json("PATCH", { included: false }), p(ch.id));
     expect(r.status).toBe(200);
     const d2 = await (await book.GET(new Request("http://x"), p(id))).json();
-    expect(d2.chapters[0].included).toBe(false);
+    expect(d2.chapters[1].included).toBe(false);
     expect(d2.progress).toBeNull();
     expect(typeof d2.text).toBe("string");
     expect(Array.isArray(d2.pageStarts)).toBe(true);

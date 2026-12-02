@@ -19,6 +19,8 @@ export class GenerationRefused extends Error {
   }
 }
 
+class Superseded extends Error {}
+
 const CONTEXT_CHARS = 300;
 const inFlight = new Map<number, Promise<Segment>>();
 
@@ -40,8 +42,6 @@ export function generateSegment(segmentId: number, opts: { auto: boolean }, f?: 
 
 async function guardAuto(seg: Segment, f?: Fetch): Promise<void> {
   if (getSetting("autoChain") === "false") throw new GenerationRefused("auto-chain désactivé");
-  const chapter = getChapters(seg.bookId).find((c) => c.id === seg.chapterId);
-  if (!chapter?.included) throw new GenerationRefused("chapitre exclu");
   const parsed = Number(getSetting("chainThreshold") ?? DEFAULT_CHAIN_THRESHOLD);
   const threshold = Number.isFinite(parsed) ? parsed : DEFAULT_CHAIN_THRESHOLD;
   const { remaining } = await getSubscription(f);
@@ -50,7 +50,15 @@ async function guardAuto(seg: Segment, f?: Fetch): Promise<void> {
   }
 }
 
+/** The segment as it is now, if it is still the one this run started with (not deleted, not reset, id not reused). */
+function stillGenerating(seg: Segment): boolean {
+  const cur = getSegment(seg.id);
+  return !!cur && cur.bookId === seg.bookId && cur.start === seg.start && cur.end === seg.end && cur.status === "generating";
+}
+
 async function run(seg: Segment, opts: { auto: boolean }, f?: Fetch): Promise<Segment> {
+  const chapter = getChapters(seg.bookId).find((c) => c.id === seg.chapterId);
+  if (!chapter?.included) throw new GenerationRefused("chapitre exclu");
   if (opts.auto) await guardAuto(seg, f);
   const voiceId = resolveVoice(seg.bookId);
   if (!voiceId) throw new GenerationRefused("Choisis une voix dans les réglages");
@@ -79,6 +87,8 @@ async function run(seg: Segment, opts: { auto: boolean }, f?: Fetch): Promise<Se
       offset += duration;
     }
     const timeline = buildTimeline(chunks);
+    // The book or its audio may have been deleted while ElevenLabs was working: write nothing then.
+    if (!stillGenerating(seg)) throw new Superseded();
     mkdirSync(dir, { recursive: true });
     writeFileSync(tmp.mp3, Buffer.concat(parts));
     writeFileSync(tmp.json, JSON.stringify(timeline));
@@ -87,6 +97,14 @@ async function run(seg: Segment, opts: { auto: boolean }, f?: Fetch): Promise<Se
     markSegmentReady(seg.id, voiceId, timeline.duration);
     return getSegment(seg.id)!;
   } catch (e) {
+    if (e instanceof Superseded) {
+      for (const p of Object.values(tmp)) rmSync(p, { force: true });
+      throw new GenerationRefused("Le livre ou son audio a été supprimé pendant la génération");
+    }
+    if (!stillGenerating(seg)) {
+      for (const p of Object.values(tmp)) rmSync(p, { force: true });
+      throw e;
+    }
     for (const p of [...Object.values(tmp), ...Object.values(final)]) rmSync(p, { force: true });
     setSegmentStatus(seg.id, "error", e instanceof Error ? e.message : String(e));
     throw e;
