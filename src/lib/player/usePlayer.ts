@@ -25,6 +25,10 @@ const SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAE
 
 const audioUrl = (id: number) => `/api/segments/${id}/audio`;
 
+function beacon(url: string, method: string, body: unknown) {
+  fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
+}
+
 async function postGenerate<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, {
     method: "POST",
@@ -75,7 +79,7 @@ export function usePlayer(detail: PlayerDetail) {
   const els = useRef<HTMLAudioElement[]>([]);
   const activeIdx = useRef(0);
   const live = useRef({ seg, order, timeline, rate, isPlaying });
-  const handlers = useRef<{ ended(el: HTMLAudioElement): void; tick(el: HTMLAudioElement): void; refresh(): void }>(null!);
+  const handlers = useRef<{ leave(): void; ended(el: HTMLAudioElement): void; tick(el: HTMLAudioElement): void; refresh(): void }>(null!);
   const tlPromises = useRef(new Map<number, Promise<Timeline | null>>());
   const autoRequested = useRef(new Set<number>());
   const stopAtChapterEnd = useRef(false);
@@ -105,11 +109,15 @@ export function usePlayer(detail: PlayerDetail) {
 
   // iOS: an element must be started from a tap once. Play it muted on a silent clip inside the gesture.
   function unlock(el: HTMLAudioElement | undefined) {
-    if (!el || unlocked.current.has(el) || el.dataset.seg) return;
+    if (!el || unlocked.current.has(el)) return;
     unlocked.current.add(el);
+    const hasSrc = !!el.dataset.seg;
     el.muted = true;
-    el.src = SILENT_WAV;
-    el.play().then(() => { el.pause(); el.muted = false; }).catch(() => { el.muted = false; });
+    if (!hasSrc) el.src = SILENT_WAV;
+    el.play().then(
+      () => { el.pause(); if (hasSrc) el.currentTime = 0; el.muted = false; },
+      () => { el.muted = false; },
+    );
   }
 
   // Setup: create the two audio elements.
@@ -140,7 +148,12 @@ export function usePlayer(detail: PlayerDetail) {
     } catch {}
     const s = live.current.seg;
     if (s && s.status === "ready") load(made[0], s);
-    return () => { made.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); }); els.current = []; };
+    return () => {
+      // Leaving the page (in-app navigation fires neither visibilitychange nor pagehide): save first.
+      handlers.current.leave();
+      made.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); });
+      els.current = [];
+    };
      
   }, []);
 
@@ -207,15 +220,14 @@ export function usePlayer(detail: PlayerDetail) {
   function save() {
     const s = live.current.seg;
     const el = els.current[activeIdx.current];
-    if (!s) return;
-    const position = el && el.dataset.seg === String(s.id) ? el.currentTime : 0;
+    if (!s || !el || el.dataset.seg !== String(s.id) || el.readyState < 1) return; // nothing loaded: keep the stored position
     lastSave.current = Date.now();
-    send(`/api/books/${bookId}/progress`, "PUT", { segmentId: s.id, position }).catch(() => {});
+    beacon(`/api/books/${bookId}/progress`, "PUT", { segmentId: s.id, position: el.currentTime });
   }
 
   function flushListen() {
     const seconds = Math.round(listenAcc.current);
-    if (seconds >= 1) send("/api/listen", "POST", { seconds }).catch(() => {});
+    if (seconds >= 1) beacon("/api/listen", "POST", { seconds });
     listenAcc.current = 0;
   }
 
@@ -302,7 +314,7 @@ export function usePlayer(detail: PlayerDetail) {
     }
   }
 
-  handlers.current = { ended: onEnded, tick, refresh };
+  handlers.current = { leave: () => { save(); flushListen(); }, ended: onEnded, tick, refresh };
 
   // Highlight loop while playing.
   useEffect(() => {
@@ -328,6 +340,7 @@ export function usePlayer(detail: PlayerDetail) {
     if (!s || s.status !== "ready") return;
     const el = active();
     load(el, s);
+    unlocked.current.add(el); // this very play() is the gesture
     el.play().catch(() => {});
     unlock(other());
   }
@@ -431,6 +444,12 @@ export function usePlayer(detail: PlayerDetail) {
     set("seekforward", () => actions.current.seekBy(15));
     set("previoustrack", () => actions.current.prevSentence());
     set("nexttrack", () => actions.current.nextSentence());
+    return () => {
+      (["play", "pause", "seekbackward", "seekforward", "previoustrack", "nexttrack"] as MediaSessionAction[])
+        .forEach((a) => { try { ms.setActionHandler(a, null); } catch {} });
+      ms.metadata = null;
+      ms.playbackState = "none";
+    };
   }, []);
 
   // ---- Derived ----
