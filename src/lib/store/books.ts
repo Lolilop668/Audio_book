@@ -1,0 +1,87 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { bookDir } from "@/lib/config";
+import { getDb } from "@/lib/store/db";
+import type { SegmentStatus } from "@/lib/types";
+
+export interface Book {
+  id: string;
+  title: string;
+  filename: string;
+  numPages: number;
+  totalChars: number;
+  voiceId: string | null;
+  createdAt: string;
+}
+export interface Chapter {
+  id: number;
+  bookId: string;
+  idx: number;
+  title: string;
+  start: number;
+  end: number;
+  included: boolean;
+}
+export interface Segment {
+  id: number;
+  bookId: string;
+  chapterId: number;
+  idx: number;
+  start: number;
+  end: number;
+  status: SegmentStatus;
+  voiceId: string | null;
+  duration: number | null;
+  error: string | null;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const toBook = (r: any): Book => ({
+  id: r.id, title: r.title, filename: r.filename, numPages: r.num_pages,
+  totalChars: r.total_chars, voiceId: r.voice_id, createdAt: r.created_at,
+});
+const toChapter = (r: any): Chapter => ({
+  id: r.id, bookId: r.book_id, idx: r.idx, title: r.title, start: r.start, end: r.end,
+  included: r.included === 1,
+});
+const toSegment = (r: any): Segment => ({
+  id: r.id, bookId: r.book_id, chapterId: r.chapter_id, idx: r.idx, start: r.start, end: r.end,
+  status: r.status, voiceId: r.voice_id, duration: r.duration, error: r.error,
+});
+
+export function listBooks(): Book[] {
+  return getDb().prepare("SELECT * FROM books ORDER BY created_at DESC").all().map(toBook);
+}
+export function getBook(id: string): Book | undefined {
+  const r = getDb().prepare("SELECT * FROM books WHERE id = ?").get(id);
+  return r ? toBook(r) : undefined;
+}
+export function getChapters(bookId: string): Chapter[] {
+  return getDb().prepare("SELECT * FROM chapters WHERE book_id = ? ORDER BY idx").all(bookId).map(toChapter);
+}
+export function getSegments(bookId: string): Segment[] {
+  return getDb().prepare("SELECT * FROM segments WHERE book_id = ? ORDER BY idx").all(bookId).map(toSegment);
+}
+export function getSegment(id: number): Segment | undefined {
+  const r = getDb().prepare("SELECT * FROM segments WHERE id = ?").get(id);
+  return r ? toSegment(r) : undefined;
+}
+export function setChapterIncluded(chapterId: number, included: boolean): void {
+  getDb().prepare("UPDATE chapters SET included = ? WHERE id = ?").run(included ? 1 : 0, chapterId);
+}
+
+const RESET = "status = 'none', voice_id = NULL, duration = NULL, error = NULL";
+
+export function deleteBookAudio(bookId: string): void {
+  rmSync(join(bookDir(bookId), "audio"), { recursive: true, force: true });
+  getDb().prepare(`UPDATE segments SET ${RESET} WHERE book_id = ?`).run(bookId);
+}
+
+export function deleteChapterAudio(chapterId: number): void {
+  const db = getDb();
+  const segs = db.prepare("SELECT id, book_id FROM segments WHERE chapter_id = ?").all(chapterId) as { id: number; book_id: string }[];
+  for (const s of segs) {
+    rmSync(join(bookDir(s.book_id), "audio", `${s.id}.mp3`), { force: true });
+  }
+  db.prepare(`UPDATE segments SET ${RESET} WHERE chapter_id = ?`).run(chapterId);
+}
