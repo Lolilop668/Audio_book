@@ -11,7 +11,6 @@ export async function extractPdf(data: Uint8Array): Promise<{ pages: string[]; o
   // pdfjs detaches the buffer it is given: pass a copy.
   const pdf = await pdfjs.getDocument({
     data: new Uint8Array(data),
-    isEvalSupported: false,
     useSystemFonts: true,
     verbosity: 0,
   }).promise;
