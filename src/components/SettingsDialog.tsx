@@ -67,7 +67,8 @@ export default function SettingsDialog({ settings, failed, onRetry, onChange }: 
     <>
       <button className="iconbtn" aria-label="Réglages" onClick={open}>⚙</button>
       <dialog ref={dlg} className={s.dialog} onClick={(e) => {
-        const r = dlg.current?.getBoundingClientRect();
+        if (e.target !== dlg.current) return;
+        const r = dlg.current.getBoundingClientRect();
         if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dlg.current?.close();
       }}>
         <h2>Réglages</h2>
