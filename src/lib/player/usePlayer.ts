@@ -14,7 +14,10 @@ export interface PlayerDetail {
   chapters: PlayerChapter[];
   segments: PlayerSegment[];
   progress: { segmentId: number; position: number } | null;
+  pageStarts: number[];
+  bookmarks: BookmarkItem[];
 }
+export interface BookmarkItem { id: number; bookId: string; start: number; end: number; text: string; createdAt: string }
 
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const RATE_KEY = "livre-audio:rate";
@@ -421,6 +424,16 @@ export function usePlayer(detail: PlayerDetail) {
     const s = live.current.order.find((x) => x.chapterId === chapterId);
     if (s) moveTo(s, 0, !!active() && !active().paused);
   }
+  // Jump to a book char offset: seek there if its segment is ready, otherwise open that segment (needs generation).
+  async function goToOffset(offset: number) {
+    const s = live.current.order.find((x) => offset >= x.start && offset < x.end);
+    if (!s) return;
+    const resumePlaying = !!active() && !active().paused;
+    if (s.status !== "ready") return moveTo(s, 0, false);
+    const tl = await getTl(s.id);
+    const w = tl?.words.find((x) => x.s >= offset) ?? tl?.words.at(-1);
+    moveTo(s, w?.t ?? 0, resumePlaying);
+  }
   const setStopAtChapterEnd = (v: boolean) => { stopAtChapterEnd.current = v; };
 
   // Media Session (lock screen controls).
@@ -468,7 +481,7 @@ export function usePlayer(detail: PlayerDetail) {
     error: genError ?? seg?.error ?? null,
     segments, chapters,
     play, pause, seekBy, seekTo, prevSentence, nextSentence, setRate,
-    generateCurrent, generateChapter, goToChapter, setStopAtChapterEnd,
+    generateCurrent, generateChapter, goToChapter, goToOffset, setStopAtChapterEnd,
   };
 }
 export type Player = ReturnType<typeof usePlayer>;

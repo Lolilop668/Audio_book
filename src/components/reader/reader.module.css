@@ -20,3 +20,22 @@
 .gen { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .link { min-height: var(--tap); background: none; border: none; color: var(--accent); text-decoration: underline; cursor: pointer; padding: 0 12px; }
 .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.tabs button.tab { border: none; color: inherit; min-height: var(--tap); cursor: pointer; background: transparent; font-family: inherit; }
+.tabs button.tab[aria-current="page"] { background: var(--accent-soft); font-weight: 600; }
+.keep { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 4px 16px; min-height: 52px; }
+.pdf { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pdfBar { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px 12px; flex-wrap: wrap; }
+.pageNo { font-variant-numeric: tabular-nums; min-width: 6.5em; text-align: center; }
+.pdfPage { flex: 1; min-height: 0; overflow: auto; touch-action: pan-y pinch-zoom; -webkit-overflow-scrolling: touch; }
+.pdfPage canvas { display: block; max-width: 100%; }
+.focus { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px 20px; text-align: center; font-family: var(--font-read); overflow-y: auto; }
+.focusNow { font-size: clamp(32px, 7vw, 40px); line-height: 1.4; }
+.focusNow mark { background: var(--accent); color: var(--accent-text); border-radius: 6px; padding: 0 4px; }
+.focusSide { font-size: 1.1rem; line-height: 1.5; opacity: 0.4; max-height: 6em; overflow: hidden; }
+.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+.panel { background: var(--surface); width: 100%; max-width: 720px; max-height: 85dvh; overflow-y: auto; border-radius: var(--radius) var(--radius) 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+.panelHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.groupTitle { font-size: 0.85rem; color: var(--muted); margin: 16px 0 4px; font-weight: 600; }
+.bmList { list-style: none; padding: 0; margin: 0; }
+.bmItem { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); }
+.bmGo { flex: 1; min-height: var(--tap); text-align: left; background: none; border: none; color: inherit; font: inherit; cursor: pointer; padding: 8px 0; }

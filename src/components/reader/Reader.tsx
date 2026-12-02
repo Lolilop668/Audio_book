@@ -1,20 +1,76 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { estimateCredits } from "@/lib/credits";
-import { fmtCredits } from "@/lib/format";
+import { fmtCredits, send } from "@/lib/format";
+import { pageOfChar } from "@/lib/text/pages";
 import { minutesLeftInChapter } from "@/lib/player/timeline";
-import { RATES, usePlayer, type PlayerDetail } from "@/lib/player/usePlayer";
+import { RATES, usePlayer, type BookmarkItem, type PlayerDetail } from "@/lib/player/usePlayer";
+import Bookmarks from "./Bookmarks";
 import Controls from "./Controls";
+import FocusView from "./FocusView";
+import PdfView from "./PdfView";
 import TextView from "./TextView";
 import s from "./reader.module.css";
 
-// Task 10 adds PDF and focus views here.
-const TABS = [{ id: "text", label: "Texte" }] as const;
+const TABS = [{ id: "text", label: "Texte" }, { id: "pdf", label: "PDF" }, { id: "focus", label: "Focus" }] as const;
+type TabId = (typeof TABS)[number]["id"];
+const TAB_KEY = "livre-audio:tab";
 
 export default function Reader({ detail, text }: { detail: PlayerDetail; text: string }) {
   const p = usePlayer(detail);
   const { segment, chapter, state } = p;
+
+  const bookId = detail.book.id;
+
+  // Active tab, restored after mount (no hydration mismatch).
+  const [tab, setTabState] = useState<TabId>("text");
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(TAB_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable after mount
+      if (TABS.some((x) => x.id === v)) setTabState(v as TabId);
+    } catch {}
+  }, []);
+  const setTab = (id: TabId) => { setTabState(id); try { localStorage.setItem(TAB_KEY, id); } catch {} };
+
+  // PDF page: follows the voice until the reader flips manually.
+  const total = detail.pageStarts.length || 1;
+  const [following, setFollowing] = useState(true);
+  const [manualPage, setManualPage] = useState(0);
+  const followPage = pageOfChar(detail.pageStarts, p.currentWord?.s ?? segment?.start ?? 0);
+  const page = following ? followPage : manualPage;
+  const flip = (d: number) => {
+    setManualPage(Math.max(0, Math.min(total - 1, page + d)));
+    setFollowing(false);
+  };
+
+  // Bookmarks.
+  const [marks, setMarks] = useState<BookmarkItem[]>(detail.bookmarks);
+  const [showMarks, setShowMarks] = useState(false);
+  const [kept, setKept] = useState("");
+  const keptTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const flash = (m: string) => { setKept(m); clearTimeout(keptTimer.current); keptTimer.current = setTimeout(() => setKept(""), 2000); };
+  useEffect(() => () => clearTimeout(keptTimer.current), []);
+  const keep = async () => {
+    const sn = p.currentSentence;
+    if (!sn) return;
+    if (marks.some((b) => b.start === sn.s && b.end === sn.c)) return flash("Déjà gardée");
+    try {
+      const r = await fetch(`/api/books/${bookId}/bookmarks`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ start: sn.s, end: sn.c }),
+      });
+      if (!r.ok) throw new Error();
+      const b = (await r.json()) as BookmarkItem;
+      setMarks((m) => (m.some((x) => x.id === b.id) ? m : [...m, b]));
+      flash("Phrase gardée");
+    } catch { flash("Échec de l'enregistrement"); }
+  };
+  const removeMark = async (b: BookmarkItem) => {
+    if (!confirm("Supprimer cette phrase gardée ?")) return;
+    try { await send(`/api/bookmarks/${b.id}`, "DELETE"); } catch (e) { if (!(e instanceof Error && e.message === "Signet introuvable")) return; }
+    setMarks((m) => m.filter((x) => x.id !== b.id));
+  };
 
   const chapterText = useMemo(() => (chapter ? text.slice(chapter.start, chapter.end) : ""), [text, chapter]);
   const minutesLeft = segment && chapter && segment.status === "ready"
@@ -31,6 +87,11 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         const i = Math.max(0, RATES.indexOf(p.rate));
         p.setRate(RATES[Math.max(0, Math.min(RATES.length - 1, i + d))]);
       };
+      if (tab === "pdf" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        flip(e.key === "ArrowLeft" ? -1 : 1);
+        return;
+      }
       const run: Record<string, () => void> = {
         " ": () => (state === "playing" ? p.pause() : p.play()),
         ArrowLeft: () => p.seekBy(-15),
@@ -74,12 +135,26 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         >
           {p.chapters.filter((c) => c.included).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
+        <button className="iconbtn" onClick={() => setShowMarks(true)} aria-label="Phrases gardées">🔖</button>
         <nav className={s.tabs} aria-label="Vue">
-          {TABS.map((t) => <span key={t.id} className={s.tab} aria-current="page">{t.label}</span>)}
+          {TABS.map((t) => (
+            <button key={t.id} className={`${s.tab}`} aria-current={t.id === tab ? "page" : undefined} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
         </nav>
       </header>
 
-      <TextView text={chapterText} base={chapter.start} word={p.currentWord} sentence={p.currentSentence} />
+      {tab === "text" && <TextView text={chapterText} base={chapter.start} word={p.currentWord} sentence={p.currentSentence} />}
+      {tab === "pdf" && (
+        <PdfView bookId={bookId} page={page} total={total} following={following} onFlip={flip} onFollow={() => setFollowing(true)} />
+      )}
+      {tab === "focus" && <FocusView text={text} timeline={p.timeline} sentence={p.currentSentence} word={p.currentWord} />}
+
+      <div className={s.keep}>
+        <button className="btn" onClick={keep} disabled={!p.currentSentence}>🔖 Garder cette phrase</button>
+        <span className="muted" role="status">{kept}</span>
+      </div>
 
       <footer className={s.foot}>
         {state === "needs-generation" && (
@@ -108,6 +183,9 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         )}
         {(state === "idle" || state === "paused" || state === "playing") && <Controls p={p} minutesLeft={minutesLeft} />}
       </footer>
+      {showMarks && (
+        <Bookmarks items={marks} chapters={p.chapters} onGo={p.goToOffset} onDelete={removeMark} onClose={() => setShowMarks(false)} />
+      )}
     </main>
   );
 }
