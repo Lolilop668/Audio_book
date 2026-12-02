@@ -86,6 +86,7 @@ export function usePlayer(detail: PlayerDetail) {
   const tlPromises = useRef(new Map<number, Promise<Timeline | null>>());
   const autoRequested = useRef(new Set<number>());
   const stopAtChapterEnd = useRef(false);
+  const navToken = useRef(0); // bumped by every navigation so a slow goToOffset can detect it was superseded
   const unlocked = useRef(new WeakSet<HTMLAudioElement>());
   const lastSave = useRef(0);
   const lastT = useRef<number | null>(null);
@@ -271,6 +272,7 @@ export function usePlayer(detail: PlayerDetail) {
   }
 
   function moveTo(s: PlayerSegment, pos: number, autoplay: boolean) {
+    navToken.current++;
     const el = active();
     live.current.seg = s;
     if (s.status === "ready") {
@@ -351,6 +353,7 @@ export function usePlayer(detail: PlayerDetail) {
   function seekTo(t: number) {
     const el = active();
     if (!el) return;
+    navToken.current++;
     el.currentTime = Math.max(0, Math.min(t, el.duration || t));
     refresh();
   }
@@ -428,11 +431,12 @@ export function usePlayer(detail: PlayerDetail) {
   async function goToOffset(offset: number) {
     const s = live.current.order.find((x) => offset >= x.start && offset < x.end);
     if (!s) return;
-    const resumePlaying = !!active() && !active().paused;
     if (s.status !== "ready") return moveTo(s, 0, false);
+    const token = ++navToken.current;
     const tl = await getTl(s.id);
+    if (token !== navToken.current) return; // another navigation happened meanwhile
     const w = tl?.words.find((x) => x.s >= offset) ?? tl?.words.at(-1);
-    moveTo(s, w?.t ?? 0, resumePlaying);
+    moveTo(s, w?.t ?? 0, !!active() && !active().paused);
   }
   const setStopAtChapterEnd = (v: boolean) => { stopAtChapterEnd.current = v; };
 

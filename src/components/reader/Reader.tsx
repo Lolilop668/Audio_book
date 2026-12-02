@@ -32,6 +32,8 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
       if (TABS.some((x) => x.id === v)) setTabState(v as TabId);
     } catch {}
   }, []);
+  const [pdfSeen, setPdfSeen] = useState(false);
+  if (tab === "pdf" && !pdfSeen) setPdfSeen(true);
   const setTab = (id: TabId) => { setTabState(id); try { localStorage.setItem(TAB_KEY, id); } catch {} };
 
   // PDF page: follows the voice until the reader flips manually.
@@ -146,8 +148,11 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
       </header>
 
       {tab === "text" && <TextView text={chapterText} base={chapter.start} word={p.currentWord} sentence={p.currentSentence} />}
-      {tab === "pdf" && (
-        <PdfView bookId={bookId} page={page} total={total} following={following} onFlip={flip} onFollow={() => setFollowing(true)} />
+      {pdfSeen && (
+        // Stay mounted once opened so the PDF document is loaded once per book, not on every tab switch.
+        <div style={{ display: tab === "pdf" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
+          <PdfView bookId={bookId} page={page} total={total} following={following} onFlip={flip} onFollow={() => setFollowing(true)} />
+        </div>
       )}
       {tab === "focus" && <FocusView text={text} timeline={p.timeline} sentence={p.currentSentence} word={p.currentWord} />}
 
