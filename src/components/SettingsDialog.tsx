@@ -5,11 +5,19 @@ import s from "./SettingsDialog.module.css";
 
 type Voice = { id: string; name: string };
 
-export default function SettingsDialog({ settings, onChange }: { settings: Settings | null; onChange: (s: Settings) => void }) {
+export default function SettingsDialog({ settings, failed, onRetry, onChange }: {
+  settings: Settings | null; failed: boolean; onRetry: () => void; onChange: (s: Settings) => void;
+}) {
   const dlg = useRef<HTMLDialogElement>(null);
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const [voiceError, setVoiceError] = useState("");
   const [theme, setTheme] = useState("auto");
+  const [saveError, setSaveError] = useState("");
+  const [threshold, setThreshold] = useState("");
+
+  useEffect(() => {
+    if (settings) setThreshold(String(settings.chainThreshold));
+  }, [settings]);
 
   useEffect(() => {
     setTheme(localStorage.getItem("theme") ?? "auto");
@@ -24,8 +32,24 @@ export default function SettingsDialog({ settings, onChange }: { settings: Setti
 
   async function patch(p: Partial<Settings>) {
     if (!settings) return;
+    setSaveError("");
     onChange({ ...settings, ...p });
-    await send("/api/settings", "PATCH", p).catch(() => {});
+    try {
+      await send("/api/settings", "PATCH", p);
+    } catch {
+      onChange(settings);
+      if (p.chainThreshold !== undefined) setThreshold(String(settings.chainThreshold));
+      setSaveError("Impossible d'enregistrer, réessaie.");
+    }
+  }
+
+  function commitThreshold() {
+    const n = Number(threshold);
+    if (threshold.trim() === "" || !Number.isFinite(n) || n < 0) {
+      setThreshold(String(settings?.chainThreshold ?? 0));
+      return;
+    }
+    if (n !== settings?.chainThreshold) patch({ chainThreshold: n });
   }
 
   function pickTheme(t: string) {
@@ -42,8 +66,17 @@ export default function SettingsDialog({ settings, onChange }: { settings: Setti
   return (
     <>
       <button className="iconbtn" aria-label="Réglages" onClick={open}>⚙</button>
-      <dialog ref={dlg} className={s.dialog} onClick={(e) => e.target === dlg.current && dlg.current?.close()}>
+      <dialog ref={dlg} className={s.dialog} onClick={(e) => {
+        const r = dlg.current?.getBoundingClientRect();
+        if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dlg.current?.close();
+      }}>
         <h2>Réglages</h2>
+        {!settings && (
+          <div className={s.body}>
+            <p className="error" role="alert">{failed ? "Impossible de charger les réglages." : "Chargement…"}</p>
+            {failed && <button className="btn" onClick={onRetry}>Réessayer</button>}
+          </div>
+        )}
         {settings && (
           <div className={s.body}>
             <label className="field">
@@ -60,8 +93,9 @@ export default function SettingsDialog({ settings, onChange }: { settings: Setti
             </label>
             <label className="field">
               Garder au moins ce nombre de crédits
-              <input type="number" min={0} step={1000} value={settings.chainThreshold}
-                onChange={(e) => patch({ chainThreshold: Math.max(0, Number(e.target.value) || 0) })} />
+              <input type="number" inputMode="numeric" min={0} step={1000} value={threshold}
+                onChange={(e) => setThreshold(e.target.value)} onBlur={commitThreshold}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
             </label>
             <label className="field">
               Thème
@@ -71,6 +105,7 @@ export default function SettingsDialog({ settings, onChange }: { settings: Setti
                 <option value="dark">Sombre</option>
               </select>
             </label>
+            {saveError && <p className="error" role="alert">{saveError}</p>}
           </div>
         )}
         <button className="btn block" onClick={() => dlg.current?.close()}>Fermer</button>

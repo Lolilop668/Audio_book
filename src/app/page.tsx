@@ -17,7 +17,9 @@ export default function Library() {
   const [books, setBooks] = useState<Book[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [credits, setCredits] = useState<Credits | null>(null);
+  const [creditsStatus, setCreditsStatus] = useState<"loading" | "ok" | "error">("loading");
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsError, setSettingsError] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -31,11 +33,18 @@ export default function Library() {
     }
   }, []);
 
+  const loadSettings = useCallback(() => {
+    setSettingsError(false);
+    getJson<Settings>("/api/settings").then(setSettings).catch(() => setSettingsError(true));
+  }, []);
+
   useEffect(() => {
     load();
-    getJson<Credits>("/api/credits").then(setCredits).catch(() => setCredits(null));
-    getJson<Settings>("/api/settings").then(setSettings).catch(() => {});
-  }, [load]);
+    getJson<Credits>("/api/credits")
+      .then((c) => { setCredits(c); setCreditsStatus("ok"); })
+      .catch(() => setCreditsStatus("error"));
+    loadSettings();
+  }, [load, loadSettings]);
 
   async function act(fn: () => Promise<void>) {
     setMenu(null);
@@ -54,7 +63,7 @@ export default function Library() {
       <header className={s.head}>
         <div className="row spread">
           <h1>Ma bibliothèque</h1>
-          <SettingsDialog settings={settings} onChange={setSettings} />
+          <SettingsDialog settings={settings} failed={settingsError} onRetry={loadSettings} onChange={setSettings} />
         </div>
         <div className={s.sub}>
           {stats && (
@@ -62,7 +71,7 @@ export default function Library() {
               🔥 {stats.streak} jour{stats.streak > 1 ? "s" : ""} d&apos;affilée · {Math.round(stats.todaySeconds / 60)} min aujourd&apos;hui
             </span>
           )}
-          <CreditGauge credits={credits} />
+          <CreditGauge credits={credits} status={creditsStatus} />
         </div>
       </header>
 

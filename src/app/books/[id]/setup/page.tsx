@@ -40,14 +40,25 @@ export default function Setup() {
     }
   }
 
+  function toggle(c: Chapter, included: boolean) {
+    setError("");
+    const set = (v: boolean) =>
+      setD((cur) => cur && { ...cur, chapters: cur.chapters.map((x) => (x.id === c.id ? { ...x, included: v } : x)) });
+    set(included);
+    send(`/api/chapters/${c.id}`, "PATCH", { included }).catch((e) => {
+      set(!included);
+      setError(e instanceof Error ? e.message : "Erreur");
+    });
+  }
+
   if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="muted">Chargement…</p>}</main>;
 
   const effective = d.book.voiceId ?? settings?.defaultVoiceId ?? null;
   const staleSegs = (c: Chapter) => d.segments.filter((g) => g.chapterId === c.id && g.status === "ready" && g.voiceId !== effective);
 
   function redo(c: Chapter) {
-    const cost = staleSegs(c).length ? d!.segments.filter((g) => g.chapterId === c.id).reduce((n, g) => n + estimateCredits(g.end - g.start), 0) : 0;
-    if (confirm(`Refaire « ${c.title} » avec la nouvelle voix ? Cela coûtera environ ${fmtCredits(cost)} crédits (${cost}).`)) {
+    const cost = d!.segments.filter((g) => g.chapterId === c.id).reduce((n, g) => n + estimateCredits(g.end - g.start), 0);
+    if (confirm(`Refaire « ${c.title} » avec la nouvelle voix ? Cela coûtera environ ${fmtCredits(cost)} crédits.`)) {
       run(() => send(`/api/chapters/${c.id}/audio`, "DELETE"));
     }
   }
@@ -74,7 +85,7 @@ export default function Setup() {
           <li key={c.id} className={s.chapter}>
             <label className={s.check}>
               <input type="checkbox" checked={c.included}
-                onChange={(e) => run(() => send(`/api/chapters/${c.id}`, "PATCH", { included: e.target.checked }))} />
+                onChange={(e) => toggle(c, e.target.checked)} />
               <span className={`${s.title} ${c.included ? "" : s.off}`}>
                 {c.title}
                 <span className="muted" style={{ display: "block" }}>
