@@ -130,3 +130,27 @@ export function deleteBook(bookId: string): void {
   getDb().prepare("DELETE FROM books WHERE id = ?").run(bookId);
   rmSync(bookDir(bookId), { recursive: true, force: true });
 }
+
+export function setProgress(bookId: string, segmentId: number, position: number): void {
+  getDb()
+    .prepare(
+      "INSERT INTO progress (book_id, segment_id, position, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(book_id) DO UPDATE SET segment_id = excluded.segment_id, position = excluded.position, updated_at = excluded.updated_at",
+    )
+    .run(bookId, segmentId, position, new Date().toISOString());
+}
+export function addBookmark(bookId: string, start: number, end: number, text: string): Bookmark {
+  const createdAt = new Date().toISOString();
+  const r = getDb()
+    .prepare("INSERT INTO bookmarks (book_id, start, end, text, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(bookId, start, end, text, createdAt);
+  return { id: Number(r.lastInsertRowid), bookId, start, end, text, createdAt };
+}
+export function deleteBookmark(id: number): boolean {
+  return Number(getDb().prepare("DELETE FROM bookmarks WHERE id = ?").run(id).changes) > 0;
+}
+export function addListening(day: string, seconds: number): void {
+  getDb()
+    .prepare("INSERT INTO listening (day, seconds) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET seconds = seconds + excluded.seconds")
+    .run(day, seconds);
+}

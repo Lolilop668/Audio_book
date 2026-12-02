@@ -9,3 +9,12 @@ export async function readJson(req: Request): Promise<Record<string, unknown> | 
     return null;
   }
 }
+
+import { GenerationRefused } from "@/lib/tts/generate";
+import { TtsError } from "@/lib/tts/elevenlabs";
+
+export function generationFailure(e: unknown): Response {
+  if (e instanceof GenerationRefused) return fail(e.message, 409);
+  if (e instanceof TtsError) return fail(e.message, 502);
+  return fail(e instanceof Error ? e.message : "Erreur de génération", 500);
+}

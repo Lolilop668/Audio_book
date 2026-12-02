@@ -1,0 +1,141 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeFixtures } from "../fixtures/make-fixtures";
+import { resetDbForTests, setSetting } from "@/lib/store/db";
+import { getSegments, markSegmentReady } from "@/lib/store/books";
+import { bookDir } from "@/lib/config";
+import { localDay } from "@/lib/stats";
+import * as books from "@/app/api/books/route";
+import * as book from "@/app/api/books/[id]/route";
+import * as segGen from "@/app/api/segments/[id]/generate/route";
+import * as segAudio from "@/app/api/segments/[id]/audio/route";
+import * as segTimeline from "@/app/api/segments/[id]/timeline/route";
+import * as chGen from "@/app/api/chapters/[id]/generate/route";
+import * as progress from "@/app/api/books/[id]/progress/route";
+import * as bms from "@/app/api/books/[id]/bookmarks/route";
+import * as bm from "@/app/api/bookmarks/[id]/route";
+import * as listen from "@/app/api/listen/route";
+import { listeningDays } from "@/lib/store/books";
+
+let fx: Awaited<ReturnType<typeof makeFixtures>>;
+let fxDir: string;
+let dir: string;
+const p = (id: string | number) => ({ params: Promise.resolve({ id: String(id) }) });
+const json = (method: string, body: unknown) =>
+  new Request("http://x/api", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+beforeAll(async () => {
+  fxDir = mkdtempSync(join(tmpdir(), "livre-audio-fx-"));
+  fx = await makeFixtures(fxDir);
+});
+afterAll(() => rmSync(fxDir, { recursive: true, force: true }));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "livre-audio-test-"));
+  process.env.DATA_DIR = dir;
+  process.env.ELEVENLABS_API_KEY = "test";
+  resetDbForTests();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetDbForTests();
+  rmSync(dir, { recursive: true, force: true });
+  delete process.env.DATA_DIR;
+});
+
+async function addBook(): Promise<string> {
+  const fd = new FormData();
+  fd.append("file", new File([readFileSync(fx.outline)], "outline.pdf", { type: "application/pdf" }));
+  const res = await books.POST(new Request("http://x/api/books", { method: "POST", body: fd }));
+  return (await res.json()).id;
+}
+function readySegment(bookId: string) {
+  const seg = getSegments(bookId)[0];
+  const audio = join(bookDir(bookId), "audio");
+  mkdirSync(audio, { recursive: true });
+  writeFileSync(join(audio, `${seg.id}.mp3`), Buffer.alloc(1000, 7));
+  writeFileSync(join(audio, `${seg.id}.json`), JSON.stringify({ words: [] }));
+  markSegmentReady(seg.id, "v", 10);
+  return seg;
+}
+const range = (r?: string) => new Request("http://x/a", r ? { headers: { range: r } } : {});
+
+describe("playback API", () => {
+  it("audio supports Range", async () => {
+    const seg = readySegment(await addBook());
+    const full = await segAudio.GET(range(), p(seg.id));
+    expect(full.status).toBe(200);
+    expect(full.headers.get("accept-ranges")).toBe("bytes");
+    expect((await full.arrayBuffer()).byteLength).toBe(1000);
+    const r = await segAudio.GET(range("bytes=0-1"), p(seg.id));
+    expect(r.status).toBe(206);
+    expect(r.headers.get("content-range")).toBe("bytes 0-1/1000");
+    expect(r.headers.get("content-length")).toBe("2");
+    expect((await r.arrayBuffer()).byteLength).toBe(2);
+    const open = await segAudio.GET(range("bytes=990-"), p(seg.id));
+    expect(open.headers.get("content-range")).toBe("bytes 990-999/1000");
+    const suffix = await segAudio.GET(range("bytes=-10"), p(seg.id));
+    expect(suffix.headers.get("content-range")).toBe("bytes 990-999/1000");
+    const bad = await segAudio.GET(range("bytes=2000-"), p(seg.id));
+    expect(bad.status).toBe(416);
+    expect(bad.headers.get("content-range")).toBe("bytes */1000");
+    expect((await segTimeline.GET(range(), p(seg.id))).status).toBe(200);
+  });
+
+  it("audio and timeline 404 when not ready", async () => {
+    const id = await addBook();
+    const seg = getSegments(id)[0];
+    for (const h of [segAudio.GET, segTimeline.GET]) {
+      const res = await h(range(), p(seg.id));
+      expect(res.status).toBe(404);
+      expect((await res.json()).error).toBe("Audio pas encore généré");
+    }
+  });
+
+  it("generate maps refusals to 409", async () => {
+    const id = await addBook();
+    setSetting("autoChain", "false");
+    const res = await segGen.POST(json("POST", { auto: true }), p(getSegments(id)[0].id));
+    expect(res.status).toBe(409);
+  });
+
+  it("chapter generate refuses excluded chapters", async () => {
+    const id = await addBook();
+    const seg = getSegments(id)[0];
+    const { getChapters, setChapterIncluded } = await import("@/lib/store/books");
+    setChapterIncluded(seg.chapterId, false);
+    expect(getChapters(id).find((c) => c.id === seg.chapterId)?.included).toBe(false);
+    const res = await chGen.POST(json("POST", {}), p(seg.chapterId));
+    expect(res.status).toBe(409);
+  });
+
+  it("progress round-trips into book detail", async () => {
+    const id = await addBook();
+    const seg = getSegments(id)[0];
+    expect((await progress.PUT(json("PUT", { segmentId: seg.id, position: 12.5 }), p(id))).status).toBe(204);
+    expect((await (await book.GET(new Request("http://x"), p(id))).json()).progress).toEqual({ segmentId: seg.id, position: 12.5 });
+    expect((await progress.PUT(json("PUT", { segmentId: 99999, position: 1 }), p(id))).status).toBe(400);
+    expect((await progress.PUT(json("PUT", { segmentId: seg.id, position: -1 }), p(id))).status).toBe(400);
+  });
+
+  it("bookmark stores the exact text slice", async () => {
+    const id = await addBook();
+    const text = readFileSync(join(bookDir(id), "text.txt"), "utf8");
+    const res = await bms.POST(json("POST", { start: 3, end: 23 }), p(id));
+    expect(res.status).toBe(201);
+    const created = await res.json();
+    expect(created.text).toBe(text.slice(3, 23));
+    expect((await bms.POST(json("POST", { start: 5, end: 5 }), p(id))).status).toBe(400);
+    expect((await bms.POST(json("POST", { start: 0, end: text.length + 1 }), p(id))).status).toBe(400);
+    expect((await bm.DELETE(new Request("http://x"), p(created.id))).status).toBe(200);
+    expect((await bm.DELETE(new Request("http://x"), p(created.id))).status).toBe(404);
+  });
+
+  it("listen accumulates per day and clamps", async () => {
+    await listen.POST(json("POST", { seconds: 30 }));
+    await listen.POST(json("POST", { seconds: 500 }));
+    expect((await listen.POST(json("POST", { seconds: "x" }))).status).toBe(400);
+    expect(listeningDays()).toEqual([{ day: localDay(), seconds: 90 }]);
+  });
+});
