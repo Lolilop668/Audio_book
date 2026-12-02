@@ -72,7 +72,7 @@ Le propriétaire de ce projet a un TDAH. Il a vraiment envie de lire et de se cu
 ## Décisions techniques (choix de Claude, le propriétaire a délégué le « comment »)
 
 - **Stack** : Next.js (App Router) + TypeScript, en un seul processus. Lancement avec `npm start`, écoute sur `0.0.0.0:3000`.
-- **Stockage** : SQLite (`better-sqlite3`) pour les livres, segments, progression, marque-pages et statistiques. Les fichiers vont dans `data/` (PDF, audio MP3, JSON d'alignement).
+- **Stockage** : SQLite (`node:sqlite`, intégré à Node 26, pas de compilation native) pour les livres, segments, progression, marque-pages et statistiques. Les fichiers vont dans `data/` (PDF, audio MP3, JSON d'alignement).
 - **Extraction** : `pdfjs-dist`, côté serveur pour le texte et côté client pour afficher les pages.
   - Découpage *(choix de Claude)* : **deux niveaux**.
     - **Chapitre** : vient de la table des matières du PDF si elle existe. Sinon, on fait des blocs d'environ 20 000 caractères, coupés en fin de paragraphe.
