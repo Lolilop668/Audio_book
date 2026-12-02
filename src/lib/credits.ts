@@ -1,4 +1,4 @@
-import { CREDITS_PER_CHAR } from "./config";
+import { CREDITS_PER_CHAR } from "./constants";
 
 export const estimateCredits = (chars: number): number => Math.ceil(chars * CREDITS_PER_CHAR);
 
