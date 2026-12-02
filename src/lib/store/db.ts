@@ -93,3 +93,7 @@ export function resetDbForTests(): void {
   db?.close();
   db = null;
 }
+
+export function clearSetting(key: SettingKey): void {
+  getDb().prepare("DELETE FROM settings WHERE key = ?").run(key);
+}

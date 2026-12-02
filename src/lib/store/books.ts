@@ -97,3 +97,36 @@ export function markSegmentReady(id: number, voiceId: string, duration: number):
     .prepare("UPDATE segments SET status = 'ready', voice_id = ?, duration = ?, error = NULL WHERE id = ?")
     .run(voiceId, duration, id);
 }
+
+export interface Bookmark {
+  id: number;
+  bookId: string;
+  start: number;
+  end: number;
+  text: string;
+  createdAt: string;
+}
+
+export function getProgress(bookId: string): { segmentId: number; position: number } | null {
+  const r = getDb().prepare("SELECT segment_id, position FROM progress WHERE book_id = ?").get(bookId) as any;
+  return r ? { segmentId: r.segment_id, position: r.position } : null;
+}
+export function getBookmarks(bookId: string): Bookmark[] {
+  return getDb().prepare("SELECT * FROM bookmarks WHERE book_id = ? ORDER BY start").all(bookId).map((r: any) => ({
+    id: r.id, bookId: r.book_id, start: r.start, end: r.end, text: r.text, createdAt: r.created_at,
+  }));
+}
+export function getChapter(id: number): Chapter | undefined {
+  const r = getDb().prepare("SELECT * FROM chapters WHERE id = ?").get(id);
+  return r ? toChapter(r) : undefined;
+}
+export function listeningDays(): Array<{ day: string; seconds: number }> {
+  return getDb().prepare("SELECT day, seconds FROM listening ORDER BY day").all() as Array<{ day: string; seconds: number }>;
+}
+export function setBookVoice(bookId: string, voiceId: string | null): void {
+  getDb().prepare("UPDATE books SET voice_id = ? WHERE id = ?").run(voiceId, bookId);
+}
+export function deleteBook(bookId: string): void {
+  getDb().prepare("DELETE FROM books WHERE id = ?").run(bookId);
+  rmSync(bookDir(bookId), { recursive: true, force: true });
+}
