@@ -1,69 +1,111 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import CreditGauge from "@/components/CreditGauge";
+import SettingsDialog from "@/components/SettingsDialog";
+import UploadButton from "@/components/UploadButton";
+import { fmtCredits, fmtDate, getJson, send, type Credits, type Settings } from "@/lib/format";
+import s from "./page.module.css";
 
-export default function Home() {
+type Book = {
+  id: string; title: string; numPages: number; progressPercent: number;
+  currentChapter: { idx: number; title: string } | null; chapterCount: number;
+};
+type Stats = { streak: number; todaySeconds: number; weekSeconds: number };
+
+export default function Library() {
+  const [books, setBooks] = useState<Book[] | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [credits, setCredits] = useState<Credits | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const d = await getJson<{ books: Book[]; stats: Stats }>("/api/books");
+      setBooks(d.books);
+      setStats(d.stats);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    getJson<Credits>("/api/credits").then(setCredits).catch(() => setCredits(null));
+    getJson<Settings>("/api/settings").then(setSettings).catch(() => {});
+  }, [load]);
+
+  async function act(fn: () => Promise<void>) {
+    setMenu(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
+  const low = credits && settings && credits.remaining < settings.chainThreshold;
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="page">
+      <header className={s.head}>
+        <div className="row spread">
+          <h1>Ma bibliothèque</h1>
+          <SettingsDialog settings={settings} onChange={setSettings} />
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className={s.sub}>
+          {stats && (
+            <span className="muted">
+              🔥 {stats.streak} jour{stats.streak > 1 ? "s" : ""} d&apos;affilée · {Math.round(stats.todaySeconds / 60)} min aujourd&apos;hui
+            </span>
+          )}
+          <CreditGauge credits={credits} />
         </div>
-      </main>
-    </div>
+      </header>
+
+      {low && credits && (
+        <p className="banner">
+          Il te reste peu de crédits ce mois-ci ({fmtCredits(credits.remaining)}). L&apos;enchaînement automatique est en pause jusqu&apos;au {fmtDate(credits.resetsAt)}.
+        </p>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+
+      <div className={s.list}>
+        {books?.length === 0 && <p className={`${s.empty} muted`}>Aucun livre pour l&apos;instant. Ajoute ton premier PDF.</p>}
+        {books?.map((b) => (
+          <article key={b.id} className={`card ${s.card}`}>
+            <div className="row spread">
+              <h2>{b.title}</h2>
+              <button className="iconbtn" aria-label={`Options pour ${b.title}`} aria-expanded={menu === b.id}
+                onClick={() => setMenu(menu === b.id ? null : b.id)}>⋯</button>
+            </div>
+            {menu === b.id && (
+              <div className={s.menu}>
+                <Link href={`/books/${b.id}/setup`}>Choisir les chapitres</Link>
+                <button onClick={() => confirm("Supprimer l'audio ? Ta progression est gardée.") && act(() => send(`/api/books/${b.id}/audio`, "DELETE"))}>
+                  Supprimer l&apos;audio (garde ta progression)
+                </button>
+                <button className={s.danger} onClick={() => confirm(`Supprimer « ${b.title} » ?`) && act(() => send(`/api/books/${b.id}`, "DELETE"))}>
+                  Supprimer le livre
+                </button>
+              </div>
+            )}
+            <div className="row">
+              <div className="bar" style={{ flex: 1 }} role="progressbar" aria-valuenow={b.progressPercent} aria-valuemin={0} aria-valuemax={100}>
+                <i style={{ width: `${b.progressPercent}%` }} />
+              </div>
+              {b.currentChapter && <span className="muted">ch. {b.currentChapter.idx + 1}/{b.chapterCount}</span>}
+            </div>
+            <Link className="btn primary block" href={`/books/${b.id}`}>
+              {b.progressPercent > 0 ? "▶ Reprendre" : "Commencer"}
+            </Link>
+          </article>
+        ))}
+      </div>
+      <UploadButton />
+    </main>
   );
 }

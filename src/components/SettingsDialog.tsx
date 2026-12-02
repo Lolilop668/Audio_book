@@ -1,0 +1,80 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { getJson, send, type Settings } from "@/lib/format";
+import s from "./SettingsDialog.module.css";
+
+type Voice = { id: string; name: string };
+
+export default function SettingsDialog({ settings, onChange }: { settings: Settings | null; onChange: (s: Settings) => void }) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  const [voices, setVoices] = useState<Voice[] | null>(null);
+  const [voiceError, setVoiceError] = useState("");
+  const [theme, setTheme] = useState("auto");
+
+  useEffect(() => {
+    setTheme(localStorage.getItem("theme") ?? "auto");
+  }, []);
+
+  function open() {
+    dlg.current?.showModal();
+    if (!voices) {
+      getJson<Voice[]>("/api/voices").then(setVoices).catch(() => setVoiceError("Ajoute ta clé ElevenLabs dans .env.local"));
+    }
+  }
+
+  async function patch(p: Partial<Settings>) {
+    if (!settings) return;
+    onChange({ ...settings, ...p });
+    await send("/api/settings", "PATCH", p).catch(() => {});
+  }
+
+  function pickTheme(t: string) {
+    setTheme(t);
+    if (t === "auto") {
+      localStorage.removeItem("theme");
+      delete document.documentElement.dataset.theme;
+    } else {
+      localStorage.setItem("theme", t);
+      document.documentElement.dataset.theme = t;
+    }
+  }
+
+  return (
+    <>
+      <button className="iconbtn" aria-label="Réglages" onClick={open}>⚙</button>
+      <dialog ref={dlg} className={s.dialog} onClick={(e) => e.target === dlg.current && dlg.current?.close()}>
+        <h2>Réglages</h2>
+        {settings && (
+          <div className={s.body}>
+            <label className="field">
+              Voix par défaut
+              <select value={settings.defaultVoiceId ?? ""} onChange={(e) => patch({ defaultVoiceId: e.target.value || null })}>
+                <option value="">Aucune</option>
+                {voices?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+              {voiceError && <span className="muted">{voiceError}</span>}
+            </label>
+            <label className="row">
+              <input type="checkbox" checked={settings.autoChain} onChange={(e) => patch({ autoChain: e.target.checked })} />
+              Enchaîner automatiquement les chapitres
+            </label>
+            <label className="field">
+              Garder au moins ce nombre de crédits
+              <input type="number" min={0} step={1000} value={settings.chainThreshold}
+                onChange={(e) => patch({ chainThreshold: Math.max(0, Number(e.target.value) || 0) })} />
+            </label>
+            <label className="field">
+              Thème
+              <select value={theme} onChange={(e) => pickTheme(e.target.value)}>
+                <option value="auto">Automatique</option>
+                <option value="light">Clair</option>
+                <option value="dark">Sombre</option>
+              </select>
+            </label>
+          </div>
+        )}
+        <button className="btn block" onClick={() => dlg.current?.close()}>Fermer</button>
+      </dialog>
+    </>
+  );
+}

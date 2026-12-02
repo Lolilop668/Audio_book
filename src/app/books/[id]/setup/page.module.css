@@ -1,0 +1,7 @@
+.chapters { list-style: none; display: flex; flex-direction: column; margin: 24px 0; }
+.chapter { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.check { display: flex; align-items: center; gap: 14px; min-height: 44px; cursor: pointer; }
+.title { flex: 1; }
+.off { opacity: 0.55; }
+.redo { margin: 4px 0 4px 38px; min-height: 44px; }
+.footer { position: sticky; bottom: 0; padding: 12px 0 0; background: linear-gradient(transparent, var(--bg) 30%); }
