@@ -81,7 +81,9 @@ export function deleteChapterAudio(chapterId: number): void {
   const db = getDb();
   const segs = db.prepare("SELECT id, book_id FROM segments WHERE chapter_id = ?").all(chapterId) as { id: number; book_id: string }[];
   for (const s of segs) {
-    rmSync(join(bookDir(s.book_id), "audio", `${s.id}.mp3`), { force: true });
+    for (const ext of ["mp3", "json"]) {
+      rmSync(join(bookDir(s.book_id), "audio", `${s.id}.${ext}`), { force: true });
+    }
   }
   db.prepare(`UPDATE segments SET ${RESET} WHERE chapter_id = ?`).run(chapterId);
 }

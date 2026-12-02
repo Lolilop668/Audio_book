@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFixtures } from "./fixtures/make-fixtures";
 import { importBook } from "@/lib/import";
 import { isBackMatter } from "@/lib/pdf/extract";
-import { getBook, getChapters, getSegments, listBooks } from "@/lib/store/books";
-import { resetDbForTests } from "@/lib/store/db";
+import { deleteChapterAudio, getBook, getChapters, getSegments, listBooks } from "@/lib/store/books";
+import { getDb, resetDbForTests } from "@/lib/store/db";
 import { bookDir, dataDir } from "@/lib/config";
 
 let fx: Awaited<ReturnType<typeof makeFixtures>>;
@@ -91,5 +91,27 @@ describe("isBackMatter", () => {
   it("matches accent-insensitively by prefix", () => {
     expect(isBackMatter("Table des matières")).toBe(true);
     expect(isBackMatter("Chapitre 1 : Notes de voyage")).toBe(false);
+  });
+});
+
+describe("deleteChapterAudio", () => {
+  it("removes mp3 and json and resets the segment", async () => {
+    const id = await importBook(load(fx.outline), "outline.pdf");
+    const [ch] = getChapters(id);
+    const seg = getSegments(id).find((s) => s.chapterId === ch.id)!;
+    const audio = join(bookDir(id), "audio");
+    mkdirSync(audio, { recursive: true });
+    const mp3 = join(audio, `${seg.id}.mp3`);
+    const json = join(audio, `${seg.id}.json`);
+    writeFileSync(mp3, "x");
+    writeFileSync(json, "{}");
+    getDb().prepare("UPDATE segments SET status='ready', voice_id='v', duration=3 WHERE id=?").run(seg.id);
+    deleteChapterAudio(ch.id);
+    expect(existsSync(mp3)).toBe(false);
+    expect(existsSync(json)).toBe(false);
+    const after = getSegments(id).find((s) => s.id === seg.id)!;
+    expect(after.status).toBe("none");
+    expect(after.voiceId).toBeNull();
+    expect(after.duration).toBeNull();
   });
 });
