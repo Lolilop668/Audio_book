@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { estimateCredits } from "@/lib/credits";
@@ -9,9 +10,11 @@ import { RATES, usePlayer, type BookmarkItem, type PlayerDetail } from "@/lib/pl
 import Bookmarks from "./Bookmarks";
 import Controls from "./Controls";
 import FocusView from "./FocusView";
-import PdfView from "./PdfView";
 import TextView from "./TextView";
 import s from "./reader.module.css";
+
+// pdf.js needs the browser: never render it on the server.
+const PdfView = dynamic(() => import("./PdfView"), { ssr: false });
 
 const TABS = [{ id: "text", label: "Texte" }, { id: "pdf", label: "PDF" }, { id: "focus", label: "Focus" }] as const;
 type TabId = (typeof TABS)[number]["id"];
@@ -22,6 +25,7 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
   const { segment, chapter, state } = p;
 
   const bookId = detail.book.id;
+  const [menu, setMenu] = useState(false);
 
   // Active tab, restored after mount (no hydration mismatch).
   const [tab, setTabState] = useState<TabId>("text");
@@ -138,6 +142,14 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
           {p.chapters.filter((c) => c.included).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
         <button className="iconbtn" onClick={() => setShowMarks(true)} aria-label="Phrases gardées">🔖</button>
+        <div className={s.menuWrap}>
+          <button className="iconbtn" onClick={() => setMenu((m) => !m)} aria-label="Plus d'options" aria-expanded={menu}>⋯</button>
+          {menu && (
+            <div className={s.menu}>
+              <Link href={`/books/${bookId}/setup`} className={s.menuItem}>Choisir les chapitres</Link>
+            </div>
+          )}
+        </div>
         <nav className={s.tabs} aria-label="Vue">
           {TABS.map((t) => (
             <button key={t.id} className={`${s.tab}`} aria-current={t.id === tab ? "page" : undefined} onClick={() => setTab(t.id)}>
@@ -177,7 +189,7 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         {state === "generating" && (
           <div className={s.gen}>
             <button className="btn primary block" disabled>Génération en cours…</button>
-            <p className="muted">Cela peut prendre une demi-minute.</p>
+            <p className="muted">Environ une demi-minute. La lecture démarre dès que c&apos;est prêt.</p>
           </div>
         )}
         {state === "error" && (
@@ -186,6 +198,9 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
             <button className="btn primary block" onClick={p.generateCurrent}>Réessayer</button>
           </div>
         )}
+        {p.bulk && <p className="muted" role="status">Le reste du chapitre se prépare : {p.bulk.done + 1} sur {p.bulk.total}…</p>}
+        {p.bulkError && <p className="error" role="alert">{p.bulkError}</p>}
+        {p.playError && <p className="error" role="alert">{p.playError} Touche « Lecture » pour réessayer.</p>}
         {(state === "idle" || state === "paused" || state === "playing") && <Controls p={p} minutesLeft={minutesLeft} />}
       </footer>
       {showMarks && (

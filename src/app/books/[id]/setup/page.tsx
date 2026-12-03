@@ -93,7 +93,7 @@ export default function Setup() {
                 </span>
               </span>
             </label>
-            {staleSegs(c).length > 0 && (
+            {effective !== null && staleSegs(c).length > 0 && (
               <button className={`btn ${s.redo}`} onClick={() => redo(c)}>Refaire avec la nouvelle voix</button>
             )}
           </li>

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getJson, send } from "@/lib/format";
+import { getJson } from "@/lib/format";
 import type { Sentence, Timeline, Word } from "@/lib/types";
+import { decideOnEnded, isLiveEvent, shouldAdoptServerProgress, shouldAutoChain, sleepDeadline, sleepDue } from "./decide";
 import { sentenceAt, wordAt, type PlayerSegment } from "./timeline";
 
 export type PlayerState = "idle" | "needs-generation" | "generating" | "playing" | "paused" | "error";
@@ -13,7 +14,7 @@ export interface PlayerDetail {
   book: { id: string; title: string };
   chapters: PlayerChapter[];
   segments: PlayerSegment[];
-  progress: { segmentId: number; position: number } | null;
+  progress: { segmentId: number; position: number; updatedAt?: string } | null;
   pageStarts: number[];
   bookmarks: BookmarkItem[];
 }
@@ -26,7 +27,14 @@ const LISTEN_EVERY_S = 15;
 // 0.1 s of silence: played muted inside a tap to unlock an <audio> element on iOS.
 const SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 
+export const PLAY_ERROR = "Impossible de lire l'audio. Le Mac est-il allumé ?";
+export type SleepValue = "off" | "15" | "30" | "45" | "chapter";
+
 const audioUrl = (id: number) => `/api/segments/${id}/audio`;
+
+/** Network errors (iPhone locked, Mac asleep) surface as "Load failed" / "Failed to fetch": say it in French. */
+const frenchError = (e: unknown): string =>
+  e instanceof TypeError ? "Connexion perdue avec le Mac. Réessaie." : e instanceof Error ? e.message : "Erreur";
 
 function beacon(url: string, method: string, body: unknown) {
   fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
@@ -72,6 +80,10 @@ export function usePlayer(detail: PlayerDetail) {
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [tls, setTls] = useState<Record<number, Timeline>>({});
+  const [playError, setPlayError] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [sleep, setSleepState] = useState<SleepValue>("off");
   const [hl, setHl] = useState<{ id: number | null; w: number; s: number }>({ id: null, w: -1, s: -1 });
 
   const seg = segments.find((s) => s.id === segId) ?? null;
@@ -81,11 +93,18 @@ export function usePlayer(detail: PlayerDetail) {
   // Refs: two audio elements, live state for event listeners.
   const els = useRef<HTMLAudioElement[]>([]);
   const activeIdx = useRef(0);
-  const live = useRef({ seg, order, timeline, rate, isPlaying });
+  const live = useRef({ seg, order, timeline, rate, isPlaying, timeShown: 0 });
   const handlers = useRef<{ leave(): void; ended(el: HTMLAudioElement): void; tick(el: HTMLAudioElement): void; refresh(): void }>(null!);
   const tlPromises = useRef(new Map<number, Promise<Timeline | null>>());
   const autoRequested = useRef(new Set<number>());
-  const stopAtChapterEnd = useRef(false);
+  const pendingAuto = useRef(new Set<number>()); // segments whose auto-chain request is in flight
+  const autoplay = useRef<{ id: number; token: number } | null>(null); // start this segment as soon as it is ready
+  const sleepRef = useRef<SleepValue>("off");
+  const sleepAt = useRef<number | null>(null);
+  const sleepTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const knownStamp = useRef<string | null>(detail.progress?.updatedAt ?? null); // last server progress stamp we know of
+  const checking = useRef(false); // a shared-progress check is running: no local saves meanwhile
+  const alive = useRef(true);
   const navToken = useRef(0); // bumped by every navigation so a slow goToOffset can detect it was superseded
   const unlocked = useRef(new WeakSet<HTMLAudioElement>());
   const lastSave = useRef(0);
@@ -94,20 +113,28 @@ export function usePlayer(detail: PlayerDetail) {
   const lastShown = useRef(0);
 
   useEffect(() => {
-    live.current = { seg, order, timeline, rate, isPlaying };
+    live.current = { seg, order, timeline, rate, isPlaying, timeShown: time };
   });
 
   const active = () => els.current[activeIdx.current];
   const other = () => els.current[1 - activeIdx.current];
 
+  function setSrc(el: HTMLAudioElement, id: number) {
+    delete el.dataset.pendingPos; // a seek meant for the previous source must never reach this one
+    el.dataset.seg = String(id);
+    el.src = audioUrl(id);
+  }
+
+  // One pending seek per element, overwritten by every load() and applied by the single permanent loadedmetadata listener.
   function load(el: HTMLAudioElement, s: PlayerSegment, pos?: number) {
     const fresh = el.dataset.seg !== String(s.id);
     const explicit = pos !== undefined;
     if (pos === undefined) pos = fresh && resume.current?.id === s.id ? resume.current.pos : 0;
-    if (fresh) { el.dataset.seg = String(s.id); el.src = audioUrl(s.id); }
+    if (fresh) setSrc(el, s.id);
+    delete el.dataset.pendingPos;
     if (pos > 0 || (explicit && !fresh)) {
-      if (el.readyState >= 1) el.currentTime = pos;
-      else el.addEventListener("loadedmetadata", () => { el.currentTime = pos; }, { once: true });
+      if (!fresh && el.readyState >= 1) el.currentTime = pos;
+      else el.dataset.pendingPos = String(pos);
     }
   }
 
@@ -133,10 +160,23 @@ export function usePlayer(detail: PlayerDetail) {
       a.addEventListener("ended", () => handlers.current.ended(a));
       a.addEventListener("timeupdate", () => handlers.current.tick(a));
       a.addEventListener("seeked", () => handlers.current.refresh());
-      a.addEventListener("loadedmetadata", () => { if (a === els.current[activeIdx.current]) setDuration(a.duration); });
+      a.addEventListener("loadedmetadata", () => {
+        if (a.dataset.pendingPos !== undefined) {
+          const pos = Number(a.dataset.pendingPos);
+          delete a.dataset.pendingPos;
+          if (Number.isFinite(pos)) a.currentTime = pos;
+        }
+        if (a === els.current[activeIdx.current]) setDuration(a.duration);
+      });
+      a.addEventListener("error", () => {
+        if (a !== els.current[activeIdx.current] || a.muted || !a.dataset.seg) return;
+        setIsPlaying(false);
+        setPlayError(PLAY_ERROR);
+      });
       a.addEventListener("playing", () => {
         if (a !== els.current[activeIdx.current] || a.muted) return;
         resume.current = null;
+        setPlayError(null);
         setIsPlaying(true);
         setStarted(true);
       });
@@ -146,6 +186,7 @@ export function usePlayer(detail: PlayerDetail) {
       return a;
     });
     els.current = made;
+    alive.current = true;
     try {
       const r = Number(localStorage.getItem(RATE_KEY));
       if (RATES.includes(r)) setRateState(r);
@@ -155,10 +196,12 @@ export function usePlayer(detail: PlayerDetail) {
     return () => {
       // Leaving the page (in-app navigation fires neither visibilitychange nor pagehide): save first.
       handlers.current.leave();
+      alive.current = false;
+      clearTimeout(sleepTimeout.current);
       made.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); });
       els.current = [];
     };
-     
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Rate on both elements.
@@ -202,7 +245,7 @@ export function usePlayer(detail: PlayerDetail) {
     if (nextSeg?.status === "ready") {
       getTl(nextSeg.id);
       const o = els.current[1 - activeIdx.current];
-      if (o && o.dataset.seg !== String(nextSeg.id)) { o.dataset.seg = String(nextSeg.id); o.src = audioUrl(nextSeg.id); }
+      if (o && o.dataset.seg !== String(nextSeg.id)) setSrc(o, nextSeg.id);
     }
      
   }, [seg?.id, seg?.status, nextSeg?.id, nextSeg?.status]);
@@ -211,22 +254,48 @@ export function usePlayer(detail: PlayerDetail) {
   useEffect(() => {
     if (generating || seg?.status !== "generating") return;
     const t = setInterval(() => {
-      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(d.segments)).catch(() => {});
+      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
     }, 3000);
     return () => clearInterval(t);
   }, [generating, seg?.status, bookId]);
 
-  useEffect(() => { setGenError(null); setDuration(els.current[activeIdx.current]?.duration || seg?.duration || 0); }, [seg?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Autoplay: the segment the listener was waiting for (auto-chain at `ended`) is ready now.
+  useEffect(() => {
+    const a = autoplay.current;
+    const el = els.current[activeIdx.current];
+    if (!a || !el || !seg || a.id !== seg.id || seg.status !== "ready") return;
+    autoplay.current = null;
+    if (a.token !== navToken.current) return; // the user navigated or paused since
+    load(el, seg, 0);
+    el.play().catch(() => setPlayError(PLAY_ERROR));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seg?.id, seg?.status]);
+
+  useEffect(() => { setGenError(null); setPlayError(null); setDuration(els.current[activeIdx.current]?.duration || seg?.duration || 0); }, [seg?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const merge = (patch: Array<Partial<PlayerSegment> & { id: number }>) =>
     setSegments((prev) => prev.map((s) => { const p = patch.find((x) => x.id === s.id); return p ? { ...s, ...p } : s; }));
+
+  // A request we sent but the server has not started yet must not flicker back to "none" in a poll.
+  const keepPending = (list: PlayerSegment[]) =>
+    list.map((x) => (pendingAuto.current.has(x.id) && x.status === "none" ? { ...x, status: "generating" as const } : x));
+
+  function putProgress(segmentId: number, position: number) {
+    if (checking.current) return;
+    fetch(`/api/books/${bookId}/progress`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ segmentId, position }), keepalive: true,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { updatedAt?: string } | null) => { if (j?.updatedAt) knownStamp.current = j.updatedAt; })
+      .catch(() => {});
+  }
 
   function save() {
     const s = live.current.seg;
     const el = els.current[activeIdx.current];
     if (!s || !el || el.dataset.seg !== String(s.id) || el.readyState < 1) return; // nothing loaded: keep the stored position
     lastSave.current = Date.now();
-    beacon(`/api/books/${bookId}/progress`, "PUT", { segmentId: s.id, position: el.currentTime });
+    putProgress(s.id, el.currentTime);
   }
 
   function flushListen() {
@@ -247,13 +316,23 @@ export function usePlayer(detail: PlayerDetail) {
   }
 
   async function generateInBackground(id: number) {
-    try { merge([await postGenerate<PlayerSegment>(`/api/segments/${id}/generate`, { auto: true })]); } catch { /* 409 etc: ignored */ }
+    pendingAuto.current.add(id);
+    merge([{ id, status: "generating" }]);
+    try {
+      merge([await postGenerate<PlayerSegment>(`/api/segments/${id}/generate`, { auto: true })]);
+    } catch {
+      // 409 (below threshold, auto-chain off...) or network: show what the server really says
+      pendingAuto.current.delete(id);
+      await getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
+    } finally {
+      pendingAuto.current.delete(id);
+    }
   }
 
   function tick(el: HTMLAudioElement) {
     if (el !== els.current[activeIdx.current]) return;
     const { seg: s, rate: r } = live.current;
-    if (!s) return;
+    if (!s || !isLiveEvent(el, s)) return; // silent unlock clip or an old src
     const t = el.currentTime;
     if (!el.paused && lastT.current !== null) {
       const d = t - lastT.current;
@@ -263,21 +342,34 @@ export function usePlayer(detail: PlayerDetail) {
     if (listenAcc.current >= LISTEN_EVERY_S || el.paused) flushListen();
     if (el.paused || Date.now() - lastSave.current >= SAVE_EVERY_MS) save();
     // Auto-chain: at 50 %, ask for at most one next segment (server may refuse with 409).
-    const dur = el.duration;
-    if (dur > 0 && t >= dur * 0.5 && !autoRequested.current.has(s.id)) {
+    const n = nextOf(s);
+    if (shouldAutoChain({ paused: el.paused, time: t, duration: el.duration, alreadyRequested: autoRequested.current.has(s.id), next: n })) {
       autoRequested.current.add(s.id);
-      const n = nextOf(s);
-      if (n && n.status === "none") generateInBackground(n.id);
+      generateInBackground(n!.id);
     }
+    // Minute timer: setTimeout is throttled when the phone is locked, so check the deadline here too.
+    if (sleepDue(sleepAt.current, Date.now())) fireSleep();
   }
 
-  function moveTo(s: PlayerSegment, pos: number, autoplay: boolean) {
+  function fireSleep() {
+    active()?.pause();
+    setSleep("off");
+  }
+  function setSleep(v: SleepValue) {
+    sleepRef.current = v;
+    setSleepState(v);
+    clearTimeout(sleepTimeout.current);
+    sleepAt.current = sleepDeadline(v, Date.now());
+    if (sleepAt.current !== null) sleepTimeout.current = setTimeout(() => { if (alive.current && sleepRef.current === v) fireSleep(); }, sleepAt.current - Date.now());
+  }
+
+  function moveTo(s: PlayerSegment, pos: number, autoplayNow: boolean, persist = true) {
     navToken.current++;
     const el = active();
     live.current.seg = s;
     if (s.status === "ready") {
       load(el, s, pos);
-      if (autoplay) el.play().catch(() => {});
+      if (autoplayNow) el.play().catch(() => {});
     } else {
       el.pause();
       setIsPlaying(false);
@@ -286,36 +378,48 @@ export function usePlayer(detail: PlayerDetail) {
     setSegId(s.id);
     setTime(pos);
     lastShown.current = pos;
-    send(`/api/books/${bookId}/progress`, "PUT", { segmentId: s.id, position: pos }).catch(() => {});
+    if (persist) putProgress(s.id, pos);
   }
 
   function onEnded(el: HTMLAudioElement) {
     if (el !== els.current[activeIdx.current]) return;
-    flushListen();
     const s = live.current.seg;
+    if (!isLiveEvent(el, s)) return; // the silent unlock clip ended: not a real segment end
+    flushListen();
     const n = nextOf(s);
-    if (!s || !n) { setIsPlaying(false); return; }
-    if (stopAtChapterEnd.current && n.chapterId !== s.chapterId) {
-      stopAtChapterEnd.current = false;
+    const d = decideOnEnded({ current: s, next: n, stopAtChapterEnd: sleepRef.current === "chapter" });
+    if (d.kind === "end") {
+      if (sleepRef.current === "chapter") setSleep("off");
       setIsPlaying(false);
-      moveTo(n, 0, false);
-      return;
-    }
-    if (n.status === "ready") {
+    } else if (d.kind === "stop-chapter") {
+      setSleep("off");
+      setIsPlaying(false);
+      moveTo(n!, 0, false);
+    } else if (d.kind === "swap") {
       // Swap and start inside the same handler (no gap, allowed by iOS).
-      activeIdx.current = 1 - activeIdx.current;
+      const prev = activeIdx.current;
+      activeIdx.current = 1 - prev;
       const nel = active();
-      load(nel, n, 0);
-      nel.play().catch(() => setIsPlaying(false));
-      live.current.seg = n;
+      load(nel, n!, 0);
+      nel.play().catch(() => {
+        // The other element was never unlocked (or the source failed): play the next segment on the one that just ended.
+        if (live.current.seg?.id !== n!.id) return;
+        activeIdx.current = prev;
+        load(el, n!, 0);
+        el.play().catch(() => { setIsPlaying(false); setPlayError(PLAY_ERROR); });
+      });
+      live.current.seg = n!;
       lastT.current = null;
-      setSegId(n.id);
+      setSegId(n!.id);
       setTime(0);
       lastShown.current = 0;
-      send(`/api/books/${bookId}/progress`, "PUT", { segmentId: n.id, position: 0 }).catch(() => {});
+      putProgress(n!.id, 0);
     } else {
+      // Not ready: open it paused, start by itself when the audio arrives.
       setIsPlaying(false);
-      moveTo(n, 0, false);
+      moveTo(n!, 0, false);
+      autoplay.current = { id: n!.id, token: navToken.current };
+      if (d.generate) generateInBackground(n!.id);
     }
   }
 
@@ -344,12 +448,15 @@ export function usePlayer(detail: PlayerDetail) {
     const s = live.current.seg;
     if (!s || s.status !== "ready") return;
     const el = active();
+    autoplay.current = null;
+    if (playError || el.error) { delete el.dataset.seg; el.removeAttribute("src"); } // retry from scratch after a failed load
+    setPlayError(null);
     load(el, s);
     unlocked.current.add(el); // this very play() is the gesture
-    el.play().catch(() => {});
+    el.play().catch(() => setPlayError(PLAY_ERROR));
     unlock(other());
   }
-  function pause() { active()?.pause(); }
+  function pause() { autoplay.current = null; active()?.pause(); }
   function seekTo(t: number) {
     const el = active();
     if (!el) return;
@@ -393,10 +500,13 @@ export function usePlayer(detail: PlayerDetail) {
     try { localStorage.setItem(RATE_KEY, String(v)); } catch {}
   }
 
-  async function generate(run: () => Promise<PlayerSegment[]>) {
+  /** Generate the current segment and start playing it. Returns true when it is ready. */
+  async function generate(run: () => Promise<PlayerSegment[]>): Promise<boolean> {
     const s = live.current.seg;
-    if (!s) return;
-    unlock(active()); // the request takes a while: keep the tap's permission to play
+    if (!s) return false;
+    // The request takes a while: keep the tap's permission to play, on both elements (the swap at `ended` needs the other).
+    unlock(active());
+    unlock(other());
     setGenerating(true);
     setGenError(null);
     try {
@@ -406,22 +516,55 @@ export function usePlayer(detail: PlayerDetail) {
       if (cur && cur.id === s.id && done.some((d) => d.id === s.id && d.status === "ready")) {
         const el = active();
         load(el, { ...s, status: "ready" }, 0);
-        el.play().catch(() => {});
+        el.play().catch(() => setPlayError(PLAY_ERROR));
       }
+      return done.some((d) => d.id === s.id && d.status === "ready");
     } catch (e) {
-      setGenError(e instanceof Error ? e.message : "Erreur");
-      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(d.segments)).catch(() => {});
+      setGenError(frenchError(e));
+      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
+      return false;
     } finally {
       setGenerating(false);
     }
   }
   const generateCurrent = () => {
     const s = live.current.seg;
-    if (s) return generate(async () => [await postGenerate<PlayerSegment>(`/api/segments/${s.id}/generate`, { auto: false })]);
+    if (!s) return;
+    if (pendingAuto.current.has(s.id)) {
+      // Already being generated by the auto-chain: just wait for it, then play.
+      autoplay.current = { id: s.id, token: navToken.current };
+      return;
+    }
+    return generate(async () => [await postGenerate<PlayerSegment>(`/api/segments/${s.id}/generate`, { auto: false })]);
   };
-  const generateChapter = () => {
+  // Whole chapter: the current segment first (playback starts as soon as it is ready), then the rest one request at a time,
+  // so a locked iPhone only ever loses one short request, never the whole chapter.
+  const generateChapter = async () => {
     const s = live.current.seg;
-    if (s) return generate(() => postGenerate<PlayerSegment[]>(`/api/chapters/${s.chapterId}/generate`));
+    if (!s) return;
+    const chapterId = s.chapterId;
+    const ok = await generate(async () => [await postGenerate<PlayerSegment>(`/api/segments/${s.id}/generate`, { auto: false })]);
+    if (!ok) return;
+    const todo = live.current.order.filter((x) => x.chapterId === chapterId && x.status !== "ready" && x.id !== s.id).map((x) => x.id);
+    if (!todo.length) return;
+    setBulkError(null);
+    for (let i = 0; i < todo.length; i++) {
+      if (!alive.current) return;
+      setBulk({ done: i, total: todo.length });
+      const id = todo[i];
+      if (live.current.order.find((x) => x.id === id)?.status === "ready") continue;
+      merge([{ id, status: "generating" }]);
+      try {
+        merge([await postGenerate<PlayerSegment>(`/api/segments/${id}/generate`, { auto: false })]);
+      } catch (e) {
+        if (alive.current) {
+          setBulkError(`La génération du chapitre s'est arrêtée : ${frenchError(e)}`);
+          getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
+        }
+        break;
+      }
+    }
+    if (alive.current) setBulk(null);
   };
   function goToChapter(chapterId: number) {
     const s = live.current.order.find((x) => x.chapterId === chapterId);
@@ -438,7 +581,39 @@ export function usePlayer(detail: PlayerDetail) {
     const w = tl?.words.find((x) => x.s >= offset) ?? tl?.words.at(-1);
     moveTo(s, w?.t ?? 0, !!active() && !active().paused);
   }
-  const setStopAtChapterEnd = (v: boolean) => { stopAtChapterEnd.current = v; };
+
+  // Shared progress: a tab left open (or a phone coming back) must not resume stale and overwrite a newer position.
+  async function syncProgress() {
+    if (checking.current || live.current.isPlaying) return;
+    checking.current = true;
+    const token = navToken.current;
+    try {
+      const d = await getJson<{ segments: PlayerSegment[]; progress: PlayerDetail["progress"] }>(`/api/books/${bookId}`);
+      if (!alive.current || token !== navToken.current || live.current.isPlaying) return;
+      setSegments(keepPending(d.segments));
+      const el = active();
+      const cur = live.current.seg;
+      const local = cur ? { segmentId: cur.id, position: el && el.dataset.seg === String(cur.id) && el.readyState >= 1 ? el.currentTime : live.current.timeShown } : null;
+      if (shouldAdoptServerProgress({ local, server: d.progress, knownStamp: knownStamp.current }) && d.progress) {
+        const target = d.segments.find((x) => x.id === d.progress!.segmentId);
+        if (target) moveTo(target, d.progress.position, false, false);
+      }
+      if (d.progress?.updatedAt) knownStamp.current = d.progress.updatedAt;
+    } catch {
+      /* offline: keep what we have */
+    } finally {
+      checking.current = false;
+    }
+  }
+  const sync = useRef(syncProgress);
+  useEffect(() => { sync.current = syncProgress; });
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === "visible") sync.current(); };
+    const onFocus = () => sync.current();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onFocus);
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onFocus); };
+  }, []);
 
   // Media Session (lock screen controls).
   const bookTitle = detail.book.title;
@@ -485,7 +660,8 @@ export function usePlayer(detail: PlayerDetail) {
     error: genError ?? seg?.error ?? null,
     segments, chapters,
     play, pause, seekBy, seekTo, prevSentence, nextSentence, setRate,
-    generateCurrent, generateChapter, goToChapter, goToOffset, setStopAtChapterEnd,
+    generateCurrent, generateChapter, goToChapter, goToOffset,
+    playError, bulk, bulkError, sleep, setSleep,
   };
 }
 export type Player = ReturnType<typeof usePlayer>;

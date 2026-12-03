@@ -33,7 +33,7 @@ export default function Controls({ p, minutesLeft }: { p: Player; minutesLeft: n
         <select className={s.select} value={p.rate} onChange={(e) => p.setRate(Number(e.target.value))} aria-label="Vitesse">
           {RATES.map((r) => <option key={r} value={r}>{r}×</option>)}
         </select>
-        <SleepTimer pause={p.pause} setStopAtChapterEnd={p.setStopAtChapterEnd} />
+        <SleepTimer value={p.sleep} onChange={p.setSleep} />
       </div>
     </div>
   );

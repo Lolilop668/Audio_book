@@ -20,8 +20,9 @@ export default function PdfView({ bookId, page, total, following, onFlip, onFoll
     let dead = false;
     let loaded: PDFDocumentProxy | null = null;
     (async () => {
-      const pdfjs = await import("pdfjs-dist");
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+      // Legacy build: the modern one needs Safari 18.2+ (Promise.try).
+      const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url).toString();
       const d = await pdfjs.getDocument({ url: `/api/books/${bookId}/pdf` }).promise;
       if (dead) { d.destroy(); return; }
       loaded = d;
