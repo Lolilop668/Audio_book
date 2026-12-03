@@ -1,38 +1,44 @@
-// Free AI: a local Ollama model by default (nothing leaves the Mac), or Gemini's free tier when GEMINI_API_KEY is set.
+// Free AI: a small local model served by llama.cpp (started by `npm run go`, nothing leaves the Mac),
+// or Gemini's free tier when GEMINI_API_KEY is set. Both speak the OpenAI chat API.
+import { LOCAL_AI_PORT } from "@/lib/constants";
+
 export type AiMessage = { role: "system" | "user" | "assistant"; content: string };
 
 export class AiError extends Error {}
 
 export interface AiProvider {
-  name: "ollama" | "gemini";
+  name: "local" | "gemini";
+  url: string;
   model: string;
   /** How much book text (characters) one request can carry, prompt included. */
   budgetChars: number;
 }
 
-const OLLAMA_URL = () => process.env.OLLAMA_URL ?? "http://127.0.0.1:11434";
-const OLLAMA_CTX = () => Number(process.env.OLLAMA_CONTEXT ?? 16384);
-
 export function provider(): AiProvider {
-  const useGemini = process.env.AI_PROVIDER === "gemini" || (!process.env.AI_PROVIDER && !!process.env.GEMINI_API_KEY);
-  if (useGemini) return { name: "gemini", model: process.env.AI_MODEL ?? "gemini-flash-latest", budgetChars: 2_000_000 };
+  if (process.env.GEMINI_API_KEY) {
+    return {
+      name: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: process.env.AI_MODEL ?? "gemini-flash-latest", budgetChars: 2_000_000,
+    };
+  }
   // ~3 characters per token in French, minus room for the answer.
-  return { name: "ollama", model: process.env.AI_MODEL ?? "gemma3:12b", budgetChars: Math.floor(OLLAMA_CTX() * 3 * 0.7) };
+  const ctx = Number(process.env.AI_CONTEXT ?? 32768);
+  return {
+    name: "local", url: process.env.AI_URL ?? `http://127.0.0.1:${LOCAL_AI_PORT}/v1`,
+    model: process.env.AI_MODEL ?? "gemma-3-4b", budgetChars: Math.floor(ctx * 3 * 0.7),
+  };
 }
 
 /** null when ready, otherwise a French sentence telling what to do. */
 export async function aiProblem(): Promise<string | null> {
   const p = provider();
-  if (p.name === "gemini") return process.env.GEMINI_API_KEY ? null : "Ajoute GEMINI_API_KEY dans .env.local.";
+  if (p.name === "gemini") return null;
   try {
-    const r = await fetch(`${OLLAMA_URL()}/api/tags`, { signal: AbortSignal.timeout(2000) });
-    const j = (await r.json()) as { models?: Array<{ name: string }> };
-    const names = (j.models ?? []).map((m) => m.name);
-    const want = p.model.includes(":") ? p.model : `${p.model}:latest`;
-    if (!names.includes(want)) return `Le modèle « ${p.model} » n'est pas installé. Dans un terminal : ollama pull ${p.model}`;
-    return null;
+    const r = await fetch(`${p.url.replace(/\/v1$/, "")}/health`, { signal: AbortSignal.timeout(2000) });
+    if (r.status === 503) return "Le modèle local se charge (la première fois, il se télécharge : environ 2,5 Go). Réessaie dans un moment.";
+    return r.ok ? null : "Le modèle local ne répond pas correctement. Relance l'appli (npm run go).";
   } catch {
-    return "Ollama n'est pas lancé. Installe-le (brew install ollama), lance « ollama serve », puis « ollama pull " + p.model + " ».";
+    return "Le modèle local n'est pas lancé. Lance l'appli avec « npm run go » : il démarre tout seul (llama.cpp doit être installé : brew install llama.cpp).";
   }
 }
 
@@ -40,49 +46,29 @@ const stripThink = (s: string) => s.replace(/<think>[\s\S]*?<\/think>/g, "").tri
 
 export async function complete(messages: AiMessage[], opts: { json?: boolean } = {}): Promise<string> {
   const p = provider();
-  return p.name === "gemini" ? gemini(p, messages, opts) : ollama(p, messages, opts);
-}
-
-async function ollama(p: AiProvider, messages: AiMessage[], opts: { json?: boolean }): Promise<string> {
   let r: Response;
   try {
-    r = await fetch(`${OLLAMA_URL()}/api/chat`, {
+    r = await fetch(`${p.url}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(p.name === "gemini" ? { Authorization: `Bearer ${process.env.GEMINI_API_KEY}` } : {}),
+      },
       body: JSON.stringify({
-        model: p.model, messages, stream: false,
-        ...(opts.json ? { format: "json" } : {}),
-        options: { num_ctx: OLLAMA_CTX(), temperature: 0.4 },
-        keep_alive: "10m",
-      }),
-      signal: AbortSignal.timeout(15 * 60_000),
-    });
-  } catch {
-    throw new AiError("Ollama ne répond pas. Est-il lancé (ollama serve) ?");
-  }
-  const j = (await r.json().catch(() => ({}))) as { message?: { content?: string }; error?: string };
-  if (!r.ok) throw new AiError(`Ollama : ${j.error ?? r.status}`);
-  return stripThink(j.message?.content ?? "");
-}
-
-async function gemini(p: AiProvider, messages: AiMessage[], opts: { json?: boolean }): Promise<string> {
-  let r: Response;
-  try {
-    r = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.GEMINI_API_KEY}` },
-      body: JSON.stringify({
-        model: p.model, messages,
+        model: p.model, messages, temperature: 0.4,
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
       }),
-      signal: AbortSignal.timeout(10 * 60_000),
+      signal: AbortSignal.timeout(20 * 60_000),
     });
   } catch {
-    throw new AiError("Impossible de joindre Gemini. Vérifie la connexion.");
+    throw new AiError(p.name === "gemini" ? "Impossible de joindre Gemini. Vérifie la connexion." : "Le modèle local ne répond pas. L'appli est-elle lancée avec « npm run go » ?");
   }
   if (r.status === 429) throw new AiError("Limite gratuite de Gemini atteinte. Réessaie dans une minute (ou demain).");
-  const j = (await r.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } };
-  if (!r.ok) throw new AiError(`Gemini : ${j.error?.message ?? r.status}`);
+  const j = (await r.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } | string };
+  if (!r.ok) {
+    const msg = typeof j.error === "string" ? j.error : j.error?.message;
+    throw new AiError(`${p.name === "gemini" ? "Gemini" : "Modèle local"} : ${msg ?? r.status}`);
+  }
   return stripThink(j.choices?.[0]?.message?.content ?? "");
 }
 

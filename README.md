@@ -44,15 +44,13 @@ La première fois, macOS peut demander si « node » peut accepter les connexion
 
 Quand tu ajoutes un livre, une IA le lit et en fait une analyse comme une prof de français : résumé, idées à retenir, thèmes, personnages, citations, avis. Tu peux aussi lui poser des questions (bouton ✦ dans le lecteur, ou « Analyse et questions » dans la bibliothèque).
 
-C'est gratuit : le modèle tourne sur ton Mac avec Ollama. À faire une seule fois :
+C'est gratuit et rien ne quitte le Mac : un petit modèle (Gemma 3 4B) tourne avec llama.cpp. `npm run go` le démarre tout seul. Il faut juste llama.cpp, une seule fois :
 
 ```
-brew install ollama
-brew services start ollama
-ollama pull gemma3:12b
+brew install llama.cpp
 ```
 
-Le téléchargement du modèle fait environ 8 Go. L'analyse d'un livre prend quelques minutes ; tu peux écouter pendant ce temps. Si le Mac rame, prends un modèle plus léger : `ollama pull gemma3:4b` puis ajoute `AI_MODEL=gemma3:4b` dans `.env.local`.
+Au premier lancement, le modèle se télécharge (environ 2,5 Go). L'analyse d'un livre prend quelques minutes ; tu peux écouter pendant ce temps. Le journal de l'IA est dans `data/ia.log`.
 
 ## Voix et crédits
 

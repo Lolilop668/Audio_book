@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bookDir } from "@/lib/config";
+import { isBackMatter } from "@/lib/pdf/extract";
 import { getBook, getChapters } from "@/lib/store/books";
 import { aiProblem, complete, parseJsonLoose, provider, type AiMessage } from "./provider";
 
@@ -92,7 +93,7 @@ const SHAPE = `{
   "pitch": "le livre en une ou deux phrases",
   "resume": "résumé complet en 3 à 5 paragraphes séparés par une ligne vide",
   "themes": [{ "nom": "thème", "explication": "2 ou 3 phrases" }],
-  "personnages": [{ "nom": "personnage ou notion clé", "role": "1 ou 2 phrases" }],
+  "personnages": [{ "nom": "personnage (roman, récit) ou notion clé (essai)", "role": "1 ou 2 phrases" }],
   "aRetenir": ["idée essentielle à retenir, une phrase chacune (5 à 8)"],
   "citations": [{ "texte": "phrase recopiée exactement du livre", "commentaire": "pourquoi elle compte" }],
   "style": "analyse du style et de la construction (1 paragraphe)",
@@ -104,7 +105,10 @@ async function analyze(id: string) {
   const book = getBook(id);
   if (!book) return;
   const text = readFileSync(join(bookDir(id), "text.txt"), "utf8");
-  const chapters = getChapters(id).filter((c) => c.included);
+  // The whole book, whatever was ticked for audio; only notes, copyright and the like are left out.
+  const all = getChapters(id);
+  const kept = all.filter((c) => !isBackMatter(c.title));
+  const chapters = kept.length ? kept : all;
   const p = provider();
   const label = `« ${book.title} »${book.author ? ` de ${book.author}` : ""}`;
   const budget = p.budgetChars - 6000;

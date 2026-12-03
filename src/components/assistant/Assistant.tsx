@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson } from "@/lib/format";
 import { IconClose, IconRefresh, IconSend, IconSparkles, IconTrash } from "../icons";
-import Rich from "./Rich";
+import Rich, { inline } from "./Rich";
 import s from "./assistant.module.css";
 
 type Result = {
@@ -186,30 +186,30 @@ function Skeleton() {
 function Report({ r, model, onAsk, onRestart }: { r: Result; model?: string; onAsk(q: string): void; onRestart(): void }) {
   return (
     <article className={s.report}>
-      {r.pitch && <p className={s.pitch}>{r.pitch}</p>}
+      {r.pitch && <p className={s.pitch}>{inline(r.pitch)}</p>}
       {(r.genre || r.contexte) && (
         <div className={s.meta}>
-          {r.genre && <span className={s.tag}>{r.genre}</span>}
-          {r.contexte && <p className="muted">{r.contexte}</p>}
+          {r.genre && <span className={s.tag}>{inline(r.genre)}</span>}
+          {r.contexte && <p className="muted">{inline(r.contexte)}</p>}
         </div>
       )}
       {r.resume && <section><h3>Résumé</h3><Rich text={r.resume} /></section>}
       {r.aRetenir.length > 0 && (
         <section>
           <h3>À retenir</h3>
-          <ol className={s.keys}>{r.aRetenir.map((x, i) => <li key={i}>{x}</li>)}</ol>
+          <ol className={s.keys}>{r.aRetenir.map((x, i) => <li key={i}>{inline(x)}</li>)}</ol>
         </section>
       )}
       {r.themes.length > 0 && (
         <section>
           <h3>Les grands thèmes</h3>
-          <div className={s.cards}>{r.themes.map((t) => <div key={t.nom} className={s.card}><strong>{t.nom}</strong><p>{t.explication}</p></div>)}</div>
+          <div className={s.cards}>{r.themes.map((t) => <div key={t.nom} className={s.card}><strong>{inline(t.nom)}</strong><p>{inline(t.explication)}</p></div>)}</div>
         </section>
       )}
       {r.personnages.length > 0 && (
         <section>
           <h3>Personnages et notions clés</h3>
-          <dl className={s.dl}>{r.personnages.map((p) => <div key={p.nom}><dt>{p.nom}</dt><dd>{p.role}</dd></div>)}</dl>
+          <dl className={s.dl}>{r.personnages.map((p) => <div key={p.nom}><dt>{inline(p.nom)}</dt><dd>{inline(p.role)}</dd></div>)}</dl>
         </section>
       )}
       {r.citations.length > 0 && (
@@ -218,7 +218,7 @@ function Report({ r, model, onAsk, onRestart }: { r: Result; model?: string; onA
           {r.citations.map((c, i) => (
             <figure key={i} className={s.quote}>
               <blockquote>« {c.texte.replace(/^[«"“\s]+|[»"”\s]+$/g, "")} »</blockquote>
-              {c.commentaire && <figcaption>{c.commentaire}</figcaption>}
+              {c.commentaire && <figcaption>{inline(c.commentaire)}</figcaption>}
             </figure>
           ))}
         </section>
@@ -229,7 +229,7 @@ function Report({ r, model, onAsk, onRestart }: { r: Result; model?: string; onA
         <section>
           <h3>Pour aller plus loin</h3>
           <p className="muted">Touche une question pour en parler avec la prof.</p>
-          <div className={s.suggest}>{r.questions.map((q) => <button key={q} className={s.sugg} onClick={() => onAsk(q)}>{q}</button>)}</div>
+          <div className={s.suggest}>{r.questions.map((q) => <button key={q} className={s.sugg} onClick={() => onAsk(q.replace(/\*/g, ""))}>{inline(q)}</button>)}</div>
         </section>
       )}
       <footer className={s.foot}>

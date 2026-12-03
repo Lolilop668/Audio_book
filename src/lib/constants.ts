@@ -10,3 +10,5 @@ export const TTS_MODEL = "eleven_flash_v2_5";
 export const TTS_OUTPUT_FORMAT = "mp3_44100_64";
 export const TTS_LANGUAGE = "fr";
 
+/** Port of the local llama.cpp server started by scripts/start.mjs (keep both in step). */
+export const LOCAL_AI_PORT = 8089;

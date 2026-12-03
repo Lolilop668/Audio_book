@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 
-/** **bold** inside a line. */
-function inline(line: string): ReactNode[] {
-  return line.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : part,
-  );
+/** **bold** and *italic* inside a line. */
+export function inline(line: string): ReactNode[] {
+  return line.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/g).map((part, i) => {
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={i}>{part.slice(1, -1)}</em>;
+    return part;
+  });
 }
 
 /** The small subset of Markdown the model is asked to use: paragraphs, "- " and "1. " lists, **bold**, "#" titles. */
