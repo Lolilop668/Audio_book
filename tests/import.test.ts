@@ -34,7 +34,7 @@ afterEach(() => {
 describe("importBook", () => {
   it("imports outline chapters with back matter unchecked", async () => {
     const id = await importBook(load(fx.outline), "outline.pdf");
-    expect(getBook(id)?.title).toBe("outline");
+    expect(getBook(id)?.title).toBe("Outline");
     const chs = getChapters(id);
     expect(chs.map((c) => c.title)).toEqual(["Préface", "Chapitre 1", "Chapitre 2", "Notes"]);
     expect(chs.map((c) => c.included)).toEqual([false, true, true, false]);

@@ -18,6 +18,7 @@ Lis tes livres en français, avec une voix qui lit à voix haute. Ça tourne sur
 1. Dans le Terminal, tape `npm run go` puis Entrée.
 2. Attends le message `📚 Livre audio est lancé`.
 3. Garde cette fenêtre ouverte tant que tu lis.
+4. Pour arrêter : clique dans cette fenêtre du Terminal et appuie sur Ctrl + C.
 
 ## 4. Ouvrir sur ton iPhone
 
@@ -38,6 +39,20 @@ Pour arrêter, appuie sur Ctrl + C.
 ## 6. Pare-feu (première fois seulement)
 
 La première fois, macOS peut demander si « node » peut accepter les connexions. Clique sur **Autoriser**, sinon ton iPhone ne pourra pas se connecter.
+
+## 7. La prof de français (IA gratuite, en local)
+
+Quand tu ajoutes un livre, une IA le lit et en fait une analyse comme une prof de français : résumé, idées à retenir, thèmes, personnages, citations, avis. Tu peux aussi lui poser des questions (bouton ✦ dans le lecteur, ou « Analyse et questions » dans la bibliothèque).
+
+C'est gratuit : le modèle tourne sur ton Mac avec Ollama. À faire une seule fois :
+
+```
+brew install ollama
+brew services start ollama
+ollama pull gemma3:12b
+```
+
+Le téléchargement du modèle fait environ 8 Go. L'analyse d'un livre prend quelques minutes ; tu peux écouter pendant ce temps. Si le Mac rame, prends un modèle plus léger : `ollama pull gemma3:4b` puis ajoute `AI_MODEL=gemma3:4b` dans `.env.local`.
 
 ## Voix et crédits
 

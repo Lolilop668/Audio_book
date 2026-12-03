@@ -69,3 +69,59 @@ describe("splitAtSentences", () => {
     r.slice(1).forEach((x, i) => expect(x.s).toBe(r[i].c));
   });
 });
+
+describe("splitSentences edge cases", () => {
+  const parts = (t: string) => splitSentences(t).map((x) => t.slice(x.s, x.c));
+
+  it("returns nothing for empty text", () => {
+    expect(splitSentences("")).toEqual([]);
+  });
+  it("keeps text without final punctuation as one sentence", () => {
+    expect(parts("Pas de point à la fin")).toEqual(["Pas de point à la fin"]);
+  });
+  it("treats runs of marks as one end: ?!, ..., !!", () => {
+    expect(parts("Quoi ?! Non... Si !! Bon.")).toEqual(["Quoi ?! ", "Non... ", "Si !! ", "Bon."]);
+  });
+  it("does not split inside numbers or between Mme / Dr and a name", () => {
+    expect(parts("Pi vaut 3.14 environ. Mme Durand et Dr Martin. Fin.")).toEqual([
+      "Pi vaut 3.14 environ. ", "Mme Durand et Dr Martin. ", "Fin.",
+    ]);
+    expect(parts("Voici Mme. Durand. Fin.")).toEqual(["Voici Mme. Durand. ", "Fin."]);
+  });
+  it("ends on etc. only before a capital", () => {
+    expect(parts("Des pommes, etc. et des poires. Puis etc. Ensuite rien.")).toEqual([
+      "Des pommes, etc. et des poires. ", "Puis etc. ", "Ensuite rien.",
+    ]);
+  });
+  it("keeps several initials together", () => {
+    expect(parts("Écrit par J. R. R. Tolkien. Lu par moi.")).toEqual(["Écrit par J. R. R. Tolkien. ", "Lu par moi."]);
+  });
+  it("gives trailing spaces and newlines to the sentence before, and leading ones to the first", () => {
+    expect(parts("  Un.\n\nDeux.  ")).toEqual(["  Un.\n\n", "Deux.  "]);
+  });
+  it("does not end before a closing mark glued to the next word", () => {
+    expect(parts("Il dit « oui. »Puis rien.")).toEqual(["Il dit « oui. »Puis rien."]);
+  });
+});
+
+describe("splitAtSentences edge cases", () => {
+  it("returns nothing for empty text", () => {
+    expect(splitAtSentences("", 100)).toEqual([]);
+  });
+  it("keeps short text in one chunk, shifted by base", () => {
+    expect(splitAtSentences("Un. Deux.", 100, 7)).toEqual([{ s: 7, c: 16 }]);
+  });
+  it("cuts a word longer than the limit at the limit", () => {
+    const t = "x".repeat(250);
+    const r = splitAtSentences(t, 100);
+    r.forEach((x) => expect(x.c - x.s).toBeLessThanOrEqual(100));
+    expect(r[0].s).toBe(0);
+    expect(r[r.length - 1].c).toBe(250);
+    r.slice(1).forEach((x, i) => expect(x.s).toBe(r[i].c));
+  });
+  it("puts a sentence exactly at the limit in its own chunk", () => {
+    const t = "a".repeat(98) + ". " + "b".repeat(10) + ".";
+    const r = splitAtSentences(t, 100);
+    expect(r).toEqual([{ s: 0, c: 100 }, { s: 100, c: t.length }]);
+  });
+});

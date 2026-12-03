@@ -7,7 +7,7 @@ export interface OutlineEntry { title: string; pageIndex: number }
 
 interface RawOutline { title: string; dest: unknown; items?: RawOutline[] }
 
-export async function extractPdf(data: Uint8Array): Promise<{ pages: string[]; outline: OutlineEntry[] }> {
+export async function extractPdf(data: Uint8Array): Promise<{ pages: string[]; outline: OutlineEntry[]; info: { title: string | null; author: string | null } }> {
   // pdfjs detaches the buffer it is given: pass a copy.
   const pdf = await pdfjs.getDocument({
     data: new Uint8Array(data),
@@ -44,7 +44,9 @@ export async function extractPdf(data: Uint8Array): Promise<{ pages: string[]; o
         }
       }
     }
-    return { pages, outline };
+    const meta = (await pdf.getMetadata().catch(() => null)) as { info?: { Title?: unknown; Author?: unknown } } | null;
+    const str = (v: unknown) => (typeof v === "string" ? v : null);
+    return { pages, outline, info: { title: str(meta?.info?.Title), author: str(meta?.info?.Author) } };
   } finally {
     await pdf.destroy();
   }

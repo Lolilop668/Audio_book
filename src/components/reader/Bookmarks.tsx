@@ -1,6 +1,7 @@
 "use client";
 import { useMemo } from "react";
 import type { BookmarkItem, PlayerChapter } from "@/lib/player/usePlayer";
+import { IconClose, IconTrash } from "../icons";
 import s from "./reader.module.css";
 
 export default function Bookmarks({ items, chapters, onGo, onDelete, onClose }: {
@@ -23,7 +24,7 @@ export default function Bookmarks({ items, chapters, onGo, onDelete, onClose }: 
       <div className={s.panel} role="dialog" aria-modal="true" aria-label="Phrases gardées">
         <div className={s.panelHead}>
           <h2>Phrases gardées</h2>
-          <button className="iconbtn" onClick={onClose} aria-label="Fermer">✕</button>
+          <button className="iconbtn" onClick={onClose} aria-label="Fermer" autoFocus><IconClose /></button>
         </div>
         {groups.length === 0 && <p className="muted">Rien pour l&apos;instant. Appuie sur « Garder cette phrase » pendant l&apos;écoute.</p>}
         {groups.map((g) => (
@@ -33,7 +34,7 @@ export default function Bookmarks({ items, chapters, onGo, onDelete, onClose }: 
               {g.items.map((b) => (
                 <li key={b.id} className={s.bmItem}>
                   <button className={s.bmGo} onClick={() => { onGo(b.start); onClose(); }}>{b.text}</button>
-                  <button className="iconbtn" onClick={() => onDelete(b)} aria-label="Supprimer ce signet">🗑</button>
+                  <button className="iconbtn" onClick={() => onDelete(b)} aria-label="Supprimer ce signet"><IconTrash size={18} /></button>
                 </li>
               ))}
             </ul>

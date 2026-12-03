@@ -7,6 +7,8 @@ import { fmtCredits, send } from "@/lib/format";
 import { pageOfChar } from "@/lib/text/pages";
 import { minutesLeftInChapter } from "@/lib/player/timeline";
 import { RATES, usePlayer, type BookmarkItem, type PlayerDetail } from "@/lib/player/usePlayer";
+import Assistant from "../assistant/Assistant";
+import { IconArrowLeft, IconBookmark, IconMore, IconSparkles } from "../icons";
 import Bookmarks from "./Bookmarks";
 import Controls from "./Controls";
 import FocusView from "./FocusView";
@@ -26,6 +28,14 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
 
   const bookId = detail.book.id;
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // Close the ⋯ menu on a tap or click anywhere outside it.
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menu]);
 
   // Active tab, restored after mount (no hydration mismatch).
   const [tab, setTabState] = useState<TabId>("text");
@@ -50,6 +60,24 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
     setManualPage(Math.max(0, Math.min(total - 1, page + d)));
     setFollowing(false);
   };
+
+  // The teacher's panel (stays inside the reader so the audio keeps playing).
+  const [showProf, setShowProf] = useState(false);
+
+  // New chapter: announce it for a few seconds (and fade the text in).
+  const included = useMemo(() => p.chapters.filter((c) => c.included), [p.chapters]);
+  const chapterNo = chapter ? included.findIndex((c) => c.id === chapter.id) + 1 : 0;
+  const [announce, setAnnounce] = useState<{ id: number; title: string; n: number } | null>(null);
+  const [seenChapter, setSeenChapter] = useState(chapter?.id ?? null);
+  if (chapter && chapter.id !== seenChapter) {
+    setSeenChapter(chapter.id);
+    if (seenChapter !== null) setAnnounce({ id: chapter.id, title: chapter.title, n: chapterNo });
+  }
+  useEffect(() => {
+    if (!announce) return;
+    const t = setTimeout(() => setAnnounce(null), 3200);
+    return () => clearTimeout(t);
+  }, [announce]);
 
   // Bookmarks.
   const [marks, setMarks] = useState<BookmarkItem[]>(detail.bookmarks);
@@ -86,6 +114,9 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
   // Desktop shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Escape closes what is open; while the bookmarks panel is open, no shortcut acts behind it.
+      if (e.key === "Escape" && (showMarks || menu || showProf)) { setShowMarks(false); setMenu(false); setShowProf(false); return; }
+      if (showMarks || showProf) return;
       const t = e.target as HTMLElement;
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === " " && t.tagName === "BUTTON") return;
@@ -98,12 +129,11 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         flip(e.key === "ArrowLeft" ? -1 : 1);
         return;
       }
+      // ↑/↓ are left to the browser for scrolling; Shift+←/→ moves by sentence.
       const run: Record<string, () => void> = {
         " ": () => (state === "playing" ? p.pause() : p.play()),
-        ArrowLeft: () => p.seekBy(-15),
-        ArrowRight: () => p.seekBy(15),
-        ArrowUp: () => p.prevSentence(),
-        ArrowDown: () => p.nextSentence(),
+        ArrowLeft: () => (e.shiftKey ? p.prevSentence() : p.seekBy(-15)),
+        ArrowRight: () => (e.shiftKey ? p.nextSentence() : p.seekBy(15)),
         "+": () => step(1),
         "=": () => step(1),
         "-": () => step(-1),
@@ -118,7 +148,7 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
   if (!segment || !chapter) {
     return (
       <main className={s.reader}>
-        <header className={s.head}><Link href="/" className="iconbtn" aria-label="Retour à la bibliothèque">←</Link></header>
+        <header className={s.head}><Link href="/" className="iconbtn" aria-label="Retour à la bibliothèque"><IconArrowLeft /></Link></header>
         <div className={s.center}>
           <p>Aucun chapitre à lire.</p>
           <Link className="btn" href={`/books/${detail.book.id}/setup`}>Choisir les chapitres</Link>
@@ -130,23 +160,27 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
   const chapterSegs = p.segments.filter((x) => x.chapterId === chapter.id);
   const chapterCost = estimateCredits(chapterSegs.filter((x) => x.status !== "ready").reduce((n, x) => n + x.end - x.start, 0));
   const segCost = estimateCredits(segment.end - segment.start);
+  const info = `Chapitre ${chapterNo}/${included.length}${minutesLeft !== null ? ` · ${minutesLeft} min` : ""}`;
 
   return (
     <main className={s.reader}>
       <header className={s.head}>
-        <Link href="/" className="iconbtn" aria-label="Retour à la bibliothèque">←</Link>
+        <Link href="/" className="iconbtn" aria-label="Retour à la bibliothèque"><IconArrowLeft /></Link>
+        <span className={s.chapNo} aria-hidden="true">{chapterNo}<small>/{included.length}</small></span>
         <select
           className={s.chapters} value={chapter.id} aria-label="Chapitre"
           onChange={(e) => p.goToChapter(Number(e.target.value))}
         >
-          {p.chapters.filter((c) => c.included).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          {included.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
-        <button className="iconbtn" onClick={() => setShowMarks(true)} aria-label="Phrases gardées">🔖</button>
-        <div className={s.menuWrap}>
-          <button className="iconbtn" onClick={() => setMenu((m) => !m)} aria-label="Plus d'options" aria-expanded={menu}>⋯</button>
+        <button className={`iconbtn ${s.profBtn}`} onClick={() => setShowProf(true)} aria-label="La prof de français : analyse et questions" title="Analyse et questions"><IconSparkles size={20} /></button>
+        <button className="iconbtn" onClick={() => setShowMarks(true)} aria-label="Phrases gardées" title="Phrases gardées"><IconBookmark size={20} /></button>
+        <div className={s.menuWrap} ref={menuRef}>
+          <button className="iconbtn" onClick={() => setMenu((m) => !m)} aria-label="Plus d'options" aria-expanded={menu}><IconMore size={20} /></button>
           {menu && (
             <div className={s.menu}>
               <Link href={`/books/${bookId}/setup`} className={s.menuItem}>Choisir les chapitres</Link>
+              <Link href={`/books/${bookId}/analyse`} className={s.menuItem}>Analyse en pleine page</Link>
             </div>
           )}
         </div>
@@ -159,7 +193,17 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         </nav>
       </header>
 
-      {tab === "text" && <TextView text={chapterText} base={chapter.start} word={p.currentWord} sentence={p.currentSentence} />}
+      {announce && (
+        <div className={s.announce} role="status" key={announce.id}>
+          <span className={s.announceKicker}>{p.interlude === announce.id ? "Chapitre suivant" : "Chapitre"} {announce.n}</span>
+          <span className={s.announceTitle}>{announce.title}</span>
+        </div>
+      )}
+      {tab === "text" && (
+        <div className={s.fade} key={chapter.id}>
+          <TextView text={chapterText} base={chapter.start} word={p.currentWord} sentence={p.currentSentence} />
+        </div>
+      )}
       {pdfSeen && (
         // Stay mounted once opened so the PDF document is loaded once per book, not on every tab switch.
         <div style={{ display: tab === "pdf" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
@@ -169,7 +213,7 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
       {tab === "focus" && <FocusView text={text} timeline={p.timeline} sentence={p.currentSentence} word={p.currentWord} />}
 
       <div className={s.keep}>
-        <button className="btn" onClick={keep} disabled={!p.currentSentence}>🔖 Garder cette phrase</button>
+        <button className={`btn ${s.keepBtn}`} onClick={keep} disabled={!p.currentSentence}><IconBookmark size={18} /> Garder cette phrase</button>
         <span className="muted" role="status">{kept}</span>
       </div>
 
@@ -201,8 +245,15 @@ export default function Reader({ detail, text }: { detail: PlayerDetail; text: s
         {p.bulk && <p className="muted" role="status">Le reste du chapitre se prépare : {p.bulk.done + 1} sur {p.bulk.total}…</p>}
         {p.bulkError && <p className="error" role="alert">{p.bulkError}</p>}
         {p.playError && <p className="error" role="alert">{p.playError} Touche « Lecture » pour réessayer.</p>}
-        {(state === "idle" || state === "paused" || state === "playing") && <Controls p={p} minutesLeft={minutesLeft} />}
+        {(state === "idle" || state === "paused" || state === "playing") && <Controls p={p} info={info} />}
       </footer>
+      {showProf && (
+        <div className={s.drawerBack} onClick={(e) => { if (e.target === e.currentTarget) setShowProf(false); }}>
+          <div className={s.drawer} role="dialog" aria-modal="true" aria-label="La prof de français">
+            <Assistant bookId={bookId} chapterId={chapter.id} onClose={() => setShowProf(false)} />
+          </div>
+        </div>
+      )}
       {showMarks && (
         <Bookmarks items={marks} chapters={p.chapters} onGo={p.goToOffset} onDelete={removeMark} onClose={() => setShowMarks(false)} />
       )}

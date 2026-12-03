@@ -51,7 +51,16 @@ export default function Setup() {
     });
   }
 
-  if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="muted">Chargement…</p>}</main>;
+  if (!d) return (
+    <main className="page">
+      {error ? (
+        <>
+          <p className="error" role="alert">{error}</p>
+          <Link className="btn" href="/" style={{ marginTop: 12 }}>Retour à la bibliothèque</Link>
+        </>
+      ) : <p className="muted">Chargement…</p>}
+    </main>
+  );
 
   const effective = d.book.voiceId ?? settings?.defaultVoiceId ?? null;
   const staleSegs = (c: Chapter) => d.segments.filter((g) => g.chapterId === c.id && g.status === "ready" && g.voiceId !== effective);

@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFixtures } from "../fixtures/make-fixtures";
-import { resetDbForTests, setSetting } from "@/lib/store/db";
-import { getSegments, markSegmentReady } from "@/lib/store/books";
+import { getDb, resetDbForTests, setSetting } from "@/lib/store/db";
+import { getSegments, markSegmentReady, setChapterIncluded } from "@/lib/store/books";
 import { bookDir } from "@/lib/config";
 import { localDay } from "@/lib/stats";
 import * as books from "@/app/api/books/route";
@@ -142,6 +142,82 @@ describe("playback API", () => {
     expect((await bms.POST(json("POST", { start: 0, end: text.length + 1 }), p(id))).status).toBe(400);
     expect((await bm.DELETE(new Request("http://x"), p(created.id))).status).toBe(200);
     expect((await bm.DELETE(new Request("http://x"), p(created.id))).status).toBe(404);
+  });
+
+  it("book detail ?lite=1 leaves out the text but keeps segments and progress", async () => {
+    const id = await addBook();
+    const full = await (await book.GET(new Request("http://x"), p(id))).json();
+    const lite = await (await book.GET(new Request("http://x?lite=1"), p(id))).json();
+    expect(full.text.length).toBeGreaterThan(0);
+    expect(lite.text).toBeUndefined();
+    expect(lite.pageStarts).toBeUndefined();
+    expect(lite.segments).toEqual(full.segments);
+    expect(lite.progress).toEqual(full.progress);
+  });
+
+  describe("whole chapter generation", () => {
+    // Fake ElevenLabs: valid MP3 frames and one timing per character; can fail on the n-th TTS call.
+    function stubTts(failOnCall?: number) {
+      let calls = 0;
+      const frames = new Uint8Array(10 + 208 * 10);
+      frames.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
+      for (let i = 0; i < 10; i++) frames.set([0xff, 0xfb, 0x50, 0xc4], 10 + i * 208);
+      vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+        calls++;
+        if (calls === failOnCall) return new Response("{}", { status: 429 });
+        const chars: string[] = JSON.parse(init.body as string).text.split("");
+        return new Response(JSON.stringify({
+          audio_base64: Buffer.from(frames).toString("base64"),
+          alignment: {
+            characters: chars,
+            character_start_times_seconds: chars.map((_, i) => i * 0.01),
+            character_end_times_seconds: chars.map((_, i) => (i + 1) * 0.01),
+          },
+        }));
+      });
+      return () => calls;
+    }
+    // Split the first included chapter into 3 segments so the route has several to do.
+    async function chapterWith3Segments() {
+      const id = await addBook();
+      const seg = getSegments(id)[0];
+      setChapterIncluded(seg.chapterId, true);
+      setSetting("defaultVoiceId", "v");
+      const db = getDb();
+      const mine = getSegments(id).filter((x) => x.chapterId === seg.chapterId);
+      const start = mine[0].start, end = mine[mine.length - 1].end;
+      expect(end - start).toBeGreaterThan(30);
+      db.prepare("DELETE FROM segments WHERE chapter_id = ?").run(seg.chapterId);
+      const cut = [start, start + Math.floor((end - start) / 3), start + Math.floor(((end - start) * 2) / 3), end];
+      const ins = db.prepare("INSERT INTO segments (book_id, chapter_id, idx, start, end) VALUES (?,?,?,?,?)");
+      for (let i = 0; i < 3; i++) ins.run(id, seg.chapterId, -3 + i, cut[i], cut[i + 1]);
+      return { id, chapterId: seg.chapterId };
+    }
+    const chapterSegs = (id: string, chapterId: number) => getSegments(id).filter((x) => x.chapterId === chapterId);
+
+    it("generates every segment of the chapter, skips ready ones, and returns them all ready", async () => {
+      const { id, chapterId } = await chapterWith3Segments();
+      const [first] = chapterSegs(id, chapterId);
+      markSegmentReady(first.id, "v", 5);
+      const calls = stubTts();
+      const res = await chGen.POST(json("POST", {}), p(chapterId));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toHaveLength(3);
+      expect(body.every((x: { status: string }) => x.status === "ready")).toBe(true);
+      expect(calls()).toBe(2); // the already-ready segment was not sent again
+      for (const x of chapterSegs(id, chapterId).slice(1)) {
+        expect(readFileSync(join(bookDir(id), "audio", `${x.id}.mp3`)).length).toBeGreaterThan(0);
+      }
+    });
+
+    it("stops at the first failure: earlier segments stay ready, the failed one is in error, later ones untouched", async () => {
+      const { id, chapterId } = await chapterWith3Segments();
+      stubTts(2);
+      const res = await chGen.POST(json("POST", {}), p(chapterId));
+      expect(res.status).toBe(502);
+      expect(chapterSegs(id, chapterId).map((x) => x.status)).toEqual(["ready", "error", "none"]);
+    });
   });
 
   it("listen accumulates per day and clamps", async () => {

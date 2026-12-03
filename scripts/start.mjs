@@ -38,17 +38,20 @@ const phoneUrls = [
   ip ? `http://${ip}:${PORT}` : null,
 ].filter(Boolean);
 
-console.log("📚 Livre audio est lancé");
-console.log(`  Sur ce Mac :      http://localhost:${PORT}`);
-if (phoneUrls.length) {
-  console.log(`  Sur ton téléphone (même wifi) : ${phoneUrls.join("  ou  ")}`);
-} else {
-  console.log("  Sur ton téléphone (même wifi) : pas d'adresse réseau trouvée (vérifie le wifi)");
+function printBanner() {
+  console.log("📚 Livre audio est lancé");
+  console.log(`  Sur ce Mac :      http://localhost:${PORT}`);
+  if (phoneUrls.length) {
+    console.log(`  Sur ton téléphone (même wifi) : ${phoneUrls.join("  ou  ")}`);
+  } else {
+    console.log("  Sur ton téléphone (même wifi) : pas d'adresse réseau trouvée (vérifie le wifi)");
+  }
+  if (!hasApiKey()) {
+    console.log("⚠️  Ajoute ta clé ElevenLabs dans .env.local");
+  }
+  console.log("  Pour arrêter : Ctrl + C dans cette fenêtre.");
+  console.log("");
 }
-if (!hasApiKey()) {
-  console.log("⚠️  Ajoute ta clé ElevenLabs dans .env.local");
-}
-console.log("");
 
 const child = spawn(
   join(root, "node_modules", ".bin", "next"),
@@ -60,6 +63,21 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => child.kill(sig));
 }
 
+// N'annonce « lancé » qu'une fois que le serveur répond vraiment.
+let exited = false;
+(async () => {
+  while (!exited) {
+    try {
+      await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(2000) });
+      printBanner();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+})();
+
 child.on("exit", (code, signal) => {
+  exited = true;
   process.exit(code ?? (signal ? 1 : 0));
 });

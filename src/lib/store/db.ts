@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS books (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   filename TEXT NOT NULL,
+  author TEXT,
   num_pages INTEGER NOT NULL,
   total_chars INTEGER NOT NULL,
   voice_id TEXT,
@@ -69,6 +70,9 @@ export function getDb(): DatabaseSync {
   const conn = new DatabaseSync(join(dir, "livre-audio.db"));
   conn.exec("PRAGMA foreign_keys = ON");
   conn.exec(SCHEMA);
+  // Columns added after the first release.
+  const cols = (conn.prepare("PRAGMA table_info(books)").all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols.includes("author")) conn.exec("ALTER TABLE books ADD COLUMN author TEXT");
   // A segment left "generating" by a previous process never finished.
   conn.exec("UPDATE segments SET status = 'none' WHERE status = 'generating'");
   db = conn;

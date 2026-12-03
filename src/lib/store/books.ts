@@ -7,6 +7,7 @@ import type { SegmentStatus } from "@/lib/types";
 export interface Book {
   id: string;
   title: string;
+  author: string | null;
   filename: string;
   numPages: number;
   totalChars: number;
@@ -37,7 +38,7 @@ export interface Segment {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const toBook = (r: any): Book => ({
-  id: r.id, title: r.title, filename: r.filename, numPages: r.num_pages,
+  id: r.id, title: r.title, author: r.author ?? null, filename: r.filename, numPages: r.num_pages,
   totalChars: r.total_chars, voiceId: r.voice_id, createdAt: r.created_at,
 });
 const toChapter = (r: any): Chapter => ({
@@ -125,6 +126,9 @@ export function listeningDays(): Array<{ day: string; seconds: number }> {
 }
 export function setBookVoice(bookId: string, voiceId: string | null): void {
   getDb().prepare("UPDATE books SET voice_id = ? WHERE id = ?").run(voiceId, bookId);
+}
+export function setBookTitle(bookId: string, title: string, author: string | null): void {
+  getDb().prepare("UPDATE books SET title = ?, author = ? WHERE id = ?").run(title, author, bookId);
 }
 export function deleteBook(bookId: string): void {
   getDb().prepare("DELETE FROM books WHERE id = ?").run(bookId);

@@ -67,6 +67,21 @@ describe("library API", () => {
     expect((await res.json()).error).toMatch(/\S/);
   });
 
+  it("upload of a non-PDF or broken PDF returns 422 with a clear message and leaves nothing behind", async () => {
+    const send = (bytes: string, name: string) => {
+      const fd = new FormData();
+      fd.append("file", new File([bytes], name));
+      return books.POST(new Request("http://x/api/books", { method: "POST", body: fd }));
+    };
+    const notPdf = await send("Bonjour, je suis un fichier texte.", "notes.txt");
+    expect(notPdf.status).toBe(422);
+    expect((await notPdf.json()).error).toMatch(/pas un PDF/);
+    const broken = await send("%PDF-1.7\nnimporte quoi", "abime.pdf");
+    expect(broken.status).toBe(422);
+    expect((await broken.json()).error).toMatch(/Impossible de lire ce PDF/);
+    expect((await (await books.GET()).json()).books).toHaveLength(0);
+  });
+
   it("PATCH chapter included false changes detail", async () => {
     const id = await addBook();
     const d1 = await (await book.GET(new Request("http://x"), p(id))).json();

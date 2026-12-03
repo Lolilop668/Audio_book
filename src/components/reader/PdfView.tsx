@@ -42,6 +42,9 @@ export default function PdfView({ bookId, page, total, following, onFlip, onFoll
     return () => { clearTimeout(t); ro.disconnect(); };
   }, []);
 
+  // A new page starts at its top, not where the previous one was scrolled to.
+  useEffect(() => { if (box.current) box.current.scrollTop = 0; }, [page]);
+
   // Render the current page only.
   useEffect(() => {
     const cv = canvas.current;

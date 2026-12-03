@@ -24,6 +24,8 @@ export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const RATE_KEY = "livre-audio:rate";
 const SAVE_EVERY_MS = 10_000;
 const LISTEN_EVERY_S = 15;
+// A breath between two chapters, so the next one does not start mid-sentence of the last (screen on only).
+export const CHAPTER_PAUSE_MS = 1800;
 // 0.1 s of silence: played muted inside a tap to unlock an <audio> element on iOS.
 const SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 
@@ -84,6 +86,7 @@ export function usePlayer(detail: PlayerDetail) {
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [sleep, setSleepState] = useState<SleepValue>("off");
+  const [interlude, setInterlude] = useState<number | null>(null); // chapter id we are pausing before
   const [hl, setHl] = useState<{ id: number | null; w: number; s: number }>({ id: null, w: -1, s: -1 });
 
   const seg = segments.find((s) => s.id === segId) ?? null;
@@ -102,6 +105,7 @@ export function usePlayer(detail: PlayerDetail) {
   const sleepRef = useRef<SleepValue>("off");
   const sleepAt = useRef<number | null>(null);
   const sleepTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const interludeRun = useRef<{ timer: ReturnType<typeof setTimeout>; start(): void } | null>(null);
   const knownStamp = useRef<string | null>(detail.progress?.updatedAt ?? null); // last server progress stamp we know of
   const checking = useRef(false); // a shared-progress check is running: no local saves meanwhile
   const alive = useRef(true);
@@ -198,6 +202,7 @@ export function usePlayer(detail: PlayerDetail) {
       handlers.current.leave();
       alive.current = false;
       clearTimeout(sleepTimeout.current);
+      if (interludeRun.current) clearTimeout(interludeRun.current.timer);
       made.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); });
       els.current = [];
     };
@@ -254,7 +259,7 @@ export function usePlayer(detail: PlayerDetail) {
   useEffect(() => {
     if (generating || seg?.status !== "generating") return;
     const t = setInterval(() => {
-      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
+      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}?lite=1`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
     }, 3000);
     return () => clearInterval(t);
   }, [generating, seg?.status, bookId]);
@@ -323,7 +328,7 @@ export function usePlayer(detail: PlayerDetail) {
     } catch {
       // 409 (below threshold, auto-chain off...) or network: show what the server really says
       pendingAuto.current.delete(id);
-      await getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
+      await getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}?lite=1`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
     } finally {
       pendingAuto.current.delete(id);
     }
@@ -363,8 +368,15 @@ export function usePlayer(detail: PlayerDetail) {
     if (sleepAt.current !== null) sleepTimeout.current = setTimeout(() => { if (alive.current && sleepRef.current === v) fireSleep(); }, sleepAt.current - Date.now());
   }
 
+  function endInterlude() {
+    if (interludeRun.current) clearTimeout(interludeRun.current.timer);
+    interludeRun.current = null;
+    setInterlude(null);
+  }
+
   function moveTo(s: PlayerSegment, pos: number, autoplayNow: boolean, persist = true) {
     navToken.current++;
+    endInterlude();
     const el = active();
     live.current.seg = s;
     if (s.status === "ready") {
@@ -401,13 +413,22 @@ export function usePlayer(detail: PlayerDetail) {
       activeIdx.current = 1 - prev;
       const nel = active();
       load(nel, n!, 0);
-      nel.play().catch(() => {
+      const start = () => nel.play().catch(() => {
         // The other element was never unlocked (or the source failed): play the next segment on the one that just ended.
         if (live.current.seg?.id !== n!.id) return;
         activeIdx.current = prev;
         load(el, n!, 0);
         el.play().catch(() => { setIsPlaying(false); setPlayError(PLAY_ERROR); });
       });
+      // New chapter with the screen on: a short pause first. Screen locked: start now (iOS only allows it inside this handler).
+      if (n!.chapterId !== s!.chapterId && document.visibilityState === "visible") {
+        endInterlude();
+        const run = { start: () => { clearTimeout(run.timer); interludeRun.current = null; setInterlude(null); start(); }, timer: setTimeout(() => run.start(), CHAPTER_PAUSE_MS) };
+        interludeRun.current = run;
+        setInterlude(n!.chapterId);
+      } else {
+        start();
+      }
       live.current.seg = n!;
       lastT.current = null;
       setSegId(n!.id);
@@ -436,7 +457,11 @@ export function usePlayer(detail: PlayerDetail) {
 
   // Save on tab hide / page leave.
   useEffect(() => {
-    const onVis = () => { if (document.visibilityState === "hidden") { save(); flushListen(); } };
+    const onVis = () => {
+      if (document.visibilityState !== "hidden") return;
+      interludeRun.current?.start(); // locking the phone during the pause between chapters: start now, timers stop in the background
+      save(); flushListen();
+    };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onVis);
     return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pagehide", onVis); };
@@ -449,6 +474,7 @@ export function usePlayer(detail: PlayerDetail) {
     if (!s || s.status !== "ready") return;
     const el = active();
     autoplay.current = null;
+    if (interludeRun.current) return interludeRun.current.start(); // "Lecture" during the pause between chapters: go on now
     if (playError || el.error) { delete el.dataset.seg; el.removeAttribute("src"); } // retry from scratch after a failed load
     setPlayError(null);
     load(el, s);
@@ -456,7 +482,11 @@ export function usePlayer(detail: PlayerDetail) {
     el.play().catch(() => setPlayError(PLAY_ERROR));
     unlock(other());
   }
-  function pause() { autoplay.current = null; active()?.pause(); }
+  function pause() {
+    autoplay.current = null;
+    if (interludeRun.current) { endInterlude(); setIsPlaying(false); return; }
+    active()?.pause();
+  }
   function seekTo(t: number) {
     const el = active();
     if (!el) return;
@@ -521,7 +551,7 @@ export function usePlayer(detail: PlayerDetail) {
       return done.some((d) => d.id === s.id && d.status === "ready");
     } catch (e) {
       setGenError(frenchError(e));
-      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
+      getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}?lite=1`).then((d) => setSegments(keepPending(d.segments))).catch(() => {});
       return false;
     } finally {
       setGenerating(false);
@@ -559,7 +589,7 @@ export function usePlayer(detail: PlayerDetail) {
       } catch (e) {
         if (alive.current) {
           setBulkError(`La génération du chapitre s'est arrêtée : ${frenchError(e)}`);
-          getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
+          getJson<{ segments: PlayerSegment[] }>(`/api/books/${bookId}?lite=1`).then((d) => setSegments(keepPending(d.segments))).catch(() => merge([{ id, status: "none" }]));
         }
         break;
       }
@@ -588,7 +618,7 @@ export function usePlayer(detail: PlayerDetail) {
     checking.current = true;
     const token = navToken.current;
     try {
-      const d = await getJson<{ segments: PlayerSegment[]; progress: PlayerDetail["progress"] }>(`/api/books/${bookId}`);
+      const d = await getJson<{ segments: PlayerSegment[]; progress: PlayerDetail["progress"] }>(`/api/books/${bookId}?lite=1`);
       if (!alive.current || token !== navToken.current || live.current.isPlaying) return;
       setSegments(keepPending(d.segments));
       const el = active();
@@ -661,7 +691,7 @@ export function usePlayer(detail: PlayerDetail) {
     segments, chapters,
     play, pause, seekBy, seekTo, prevSentence, nextSentence, setRate,
     generateCurrent, generateChapter, goToChapter, goToOffset,
-    playError, bulk, bulkError, sleep, setSleep,
+    playError, bulk, bulkError, sleep, setSleep, interlude,
   };
 }
 export type Player = ReturnType<typeof usePlayer>;
