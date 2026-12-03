@@ -107,9 +107,9 @@ export interface Bookmark {
   createdAt: string;
 }
 
-export function getProgress(bookId: string): { segmentId: number; position: number } | null {
-  const r = getDb().prepare("SELECT segment_id, position FROM progress WHERE book_id = ?").get(bookId) as any;
-  return r ? { segmentId: r.segment_id, position: r.position } : null;
+export function getProgress(bookId: string): { segmentId: number; position: number; updatedAt: string } | null {
+  const r = getDb().prepare("SELECT segment_id, position, updated_at FROM progress WHERE book_id = ?").get(bookId) as any;
+  return r ? { segmentId: r.segment_id, position: r.position, updatedAt: r.updated_at } : null;
 }
 export function getBookmarks(bookId: string): Bookmark[] {
   return getDb().prepare("SELECT * FROM bookmarks WHERE book_id = ? ORDER BY start").all(bookId).map((r: any) => ({
@@ -131,13 +131,15 @@ export function deleteBook(bookId: string): void {
   rmSync(bookDir(bookId), { recursive: true, force: true });
 }
 
-export function setProgress(bookId: string, segmentId: number, position: number): void {
+export function setProgress(bookId: string, segmentId: number, position: number): string {
+  const now = new Date().toISOString();
   getDb()
     .prepare(
       "INSERT INTO progress (book_id, segment_id, position, updated_at) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT(book_id) DO UPDATE SET segment_id = excluded.segment_id, position = excluded.position, updated_at = excluded.updated_at",
     )
-    .run(bookId, segmentId, position, new Date().toISOString());
+    .run(bookId, segmentId, position, now);
+  return now;
 }
 export function addBookmark(bookId: string, start: number, end: number, text: string): Bookmark {
   const createdAt = new Date().toISOString();

@@ -11,6 +11,5 @@ export async function PUT(req: Request, { params }: IdParams) {
   const position = b?.position;
   if (typeof segmentId !== "number" || getSegment(segmentId)?.bookId !== id) return fail("segmentId invalide", 400);
   if (typeof position !== "number" || !Number.isFinite(position) || position < 0) return fail("position invalide", 400);
-  setProgress(id, segmentId, position);
-  return new Response(null, { status: 204 });
+  return Response.json({ updatedAt: setProgress(id, segmentId, position) });
 }

@@ -110,11 +110,23 @@ describe("playback API", () => {
     expect(res.status).toBe(409);
   });
 
+  it("segment generate refuses an excluded chapter even for a manual request", async () => {
+    const id = await addBook();
+    const seg = getSegments(id)[0];
+    const { setChapterIncluded } = await import("@/lib/store/books");
+    setChapterIncluded(seg.chapterId, false);
+    const res = await segGen.POST(json("POST", { auto: false }), p(seg.id));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("chapitre exclu");
+  });
+
   it("progress round-trips into book detail", async () => {
     const id = await addBook();
     const seg = getSegments(id)[0];
-    expect((await progress.PUT(json("PUT", { segmentId: seg.id, position: 12.5 }), p(id))).status).toBe(204);
-    expect((await (await book.GET(new Request("http://x"), p(id))).json()).progress).toEqual({ segmentId: seg.id, position: 12.5 });
+    const put = await progress.PUT(json("PUT", { segmentId: seg.id, position: 12.5 }), p(id));
+    expect(put.status).toBe(200);
+    const { updatedAt } = await put.json();
+    expect((await (await book.GET(new Request("http://x"), p(id))).json()).progress).toEqual({ segmentId: seg.id, position: 12.5, updatedAt });
     expect((await progress.PUT(json("PUT", { segmentId: 99999, position: 1 }), p(id))).status).toBe(400);
     expect((await progress.PUT(json("PUT", { segmentId: seg.id, position: -1 }), p(id))).status).toBe(400);
   });
